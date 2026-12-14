@@ -10,6 +10,7 @@ from typing import Literal
 import unicodedata
 
 from ..config import AppConfig, ConfigError, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECONDS, load_config
+from .persona import PersonaConfig, PERSONA_MAX_PROMPT, PERSONA_PRESETS, PERSONA_STRENGTHS
 from .network_policy import OFFICIAL_API_ORIGIN
 
 
@@ -31,10 +32,11 @@ class ModernAISettings:
     mode: WorkMode = "quiz"
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     system_prompt: str | None = None
+    persona: PersonaConfig | None = None
 
     @classmethod
     def parse(cls, value: object) -> "ModernAISettings":
-        if not isinstance(value, dict) or set(value) != _EDITABLE_FIELDS:
+        if not isinstance(value, dict) or set(value) not in (_EDITABLE_FIELDS, _EDITABLE_FIELDS | {"persona"}):
             raise ValueError("invalid settings fields")
         version = value["schema_version"]
         model = value["model"]
@@ -51,10 +53,22 @@ class ModernAISettings:
             or any(unicodedata.category(char) == "Cc" and char not in "\n\r\t" for char in prompt)
         ):
             raise ValueError("invalid system prompt")
-        return cls(version, model, mode, timeout, prompt)
+        persona = None
+        if "persona" in value:
+            item = value["persona"]
+            if (not isinstance(item, dict) or set(item) != {"strength", "style", "prompt"}
+                    or not all(isinstance(v, str) for v in item.values())
+                    or item["strength"] not in PERSONA_STRENGTHS or item["style"] not in PERSONA_PRESETS
+                    or len(item["prompt"]) > PERSONA_MAX_PROMPT or "\0" in item["prompt"]):
+                raise ValueError("invalid persona")
+            persona = PersonaConfig(**item)
+        return cls(version, model, mode, timeout, prompt, persona)
 
     def document(self) -> dict:
-        return {**asdict(self), "provider": PROVIDER, "origin": OFFICIAL_API_ORIGIN}
+        data = asdict(self)
+        if self.persona is None:
+            del data["persona"]
+        return {**data, "provider": PROVIDER, "origin": OFFICIAL_API_ORIGIN}
 
 
 def require_official_origin(config: AppConfig) -> None:
@@ -73,7 +87,8 @@ class SettingsSnapshot:
         if self.source == "legacy_invalid":
             raise ConfigError("explicit settings confirmation required")
         config = replace(self.legacy, model=self.settings.model, work_mode=self.settings.mode,
-                         timeout_seconds=self.settings.timeout_seconds)
+                         timeout_seconds=self.settings.timeout_seconds,
+                         persona=self.settings.persona or self.legacy.persona)
         require_official_origin(config)
         return config
 
@@ -147,4 +162,6 @@ class ModernAISettingsStore:
                                                 "system_prompt": None})
         except (OSError, ValueError, RuntimeError):
             return AppConfig(), ModernAISettings(), "legacy_invalid"
+        if config.persona != PersonaConfig():
+            inherited = replace(inherited, persona=config.persona)
         return config, inherited, "legacy"

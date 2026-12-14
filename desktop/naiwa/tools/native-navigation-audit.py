@@ -10,6 +10,10 @@ import time
 SEED = 4150
 
 
+class NativeInputInterference(RuntimeError):
+    """An unmarked mouse action reached our isolated foreground application."""
+
+
 @contextmanager
 def own_window_mouse(smoke, hwnd):
     """Observe button-down provenance only inside this isolated top-level window."""
@@ -92,6 +96,32 @@ def inspect_navigation(api, workspace, args, hwnd, pid, calls, profile, mouse):
     file = args.output / 'm5-合成附件.txt'
     file.write_text('M5 synthetic fixture for local parsing', encoding='utf-8')
     theme = 'dark'
+    calibration = time.monotonic()
+    api.click_owned(hwnd, '设置')
+    api.wait_text(hwnd, '设置分类')
+    tagged = any(row['origin'] == 'tagged_probe' and row['moment'] >= calibration for row in mouse)
+    api.event('m5_nav_calibration', under_test=True, tagged=tagged,
+              pointer_count=sum(row['moment'] >= calibration for row in mouse))
+    assert tagged, 'The known probe click was not attributable'
+    original_checkpoint = smoke.checkpoint
+
+    def guarded_checkpoint():
+        original_checkpoint()
+        unmatched = next((row for row in list(mouse) if row['origin'] == 'unmarked'), None)
+        if unmatched:
+            api.event('m5_nav_interference', origin='unmarked', foreground_owned=True,
+                      moment=unmatched['moment'], window=smoke.window_snapshot(hwnd))
+            raise NativeInputInterference('Unmarked input reached the isolated application')
+
+    smoke.checkpoint = guarded_checkpoint
+    try:
+        run_rounds(api, workspace, args, hwnd, pid, calls, file, appearance, theme, mouse)
+    finally:
+        smoke.checkpoint = original_checkpoint
+
+
+def run_rounds(api, workspace, args, hwnd, pid, calls, file, appearance, theme, mouse):
+    smoke, stability = api.smoke, api.stability
     api.event('m5_nav_action', iteration=0, action='start_pet', target='pet_settings', source='uia_pointer',
               window=smoke.window_snapshot(hwnd), moment=time.monotonic())
     pet, duration = stability.pet_start(hwnd)
@@ -112,9 +142,11 @@ def inspect_navigation(api, workspace, args, hwnd, pid, calls, profile, mouse):
         actual = json.loads(appearance.read_text(encoding='utf-8'))['theme']
         if (settings, editor) != ((True, False) if page == 'settings' else (False, True)) or actual != theme or (
                 snapshot['foreground_hwnd'] != hwnd or snapshot['maximized'] or smoke.user.IsWindowVisible(pet)):
+            process = next((name for process_id, _, name, _ in api.perf.process_snapshot()
+                            if process_id == snapshot['foreground_pid']), None)
             api.event('m5_nav_drift', expected_page=page, settings=settings, editor=editor, expected_theme=theme,
                       actual_theme=actual, window=snapshot, pet_visible=bool(smoke.user.IsWindowVisible(pet)),
-                      preference_modified_ns=appearance.stat().st_mtime_ns,
+                      foreground_process=process, preference_modified_ns=appearance.stat().st_mtime_ns,
                       recent_pointer=list(mouse)[-8:])
             raise AssertionError('Navigation, theme, focus or visibility departed from the declared action')
 
@@ -157,8 +189,8 @@ def inspect_navigation(api, workspace, args, hwnd, pid, calls, profile, mouse):
     for i, action in enumerate(actions, 1):
         verify('chat')
         selected = 0 if active != 0 else 1
-        record(i, 'switch', 'sidebar_session', 'uia')
-        smoke.invoke_named(bank[selected], hwnd)
+        record(i, 'switch', 'sidebar_session', 'verified_pointer')
+        api.click_owned(hwnd, bank[selected])
         api.wait_text(hwnd, f'会话操作 {bank[selected]}')
         smoke.wait_for(lambda: not smoke.point(bank[selected], hwnd, invoke=False, clickable=True),
                        'The selected sidebar session retained its inactive accessibility label')

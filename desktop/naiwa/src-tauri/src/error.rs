@@ -23,6 +23,11 @@ pub enum Error {
     UiConfiguration,
     AttachmentConsent,
     AttachmentLimit,
+    CaptureEmpty,
+    CaptureLimit,
+    CaptureTarget,
+    CapturePet,
+    CaptureBusy,
 }
 
 impl From<std::io::Error> for Error {

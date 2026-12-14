@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+#if !NET10_0_OR_GREATER
 using System.Web.Script.Serialization;
+#endif
 
 namespace NaiwaDesktop;
 
@@ -38,7 +40,11 @@ internal sealed class GifArt : IDisposable
 		Dictionary<string, object> dictionary;
 		using (StreamReader streamReader = new StreamReader(zipArchive.GetEntry("metadata.json").Open()))
 		{
+#if NET10_0_OR_GREATER
+			dictionary = ArtMetadata.Read(streamReader.ReadToEnd());
+#else
 			dictionary = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(streamReader.ReadToEnd());
+#endif
 		}
 		Count = Convert.ToInt32(dictionary["frames"]);
 		Fps = Convert.ToDouble(dictionary["fps"]);

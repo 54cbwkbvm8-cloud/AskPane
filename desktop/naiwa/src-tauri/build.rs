@@ -8,9 +8,14 @@ fn main() {
         "chat_history",
         "appearance_preferences",
         "profile_avatar",
+        "voice",
         "attachment_manage",
         "window_policy",
         "window_options",
+        "window_opacity",
+        "shortcut_bindings",
+        "screenshot_control",
+        "screenshot_pixels",
         "pet_demo",
     ];
     let manifest = tauri_build::AppManifest::new().commands(commands);

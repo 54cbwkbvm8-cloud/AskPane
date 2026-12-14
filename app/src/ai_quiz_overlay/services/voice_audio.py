@@ -179,6 +179,11 @@ def record_once(
                 if stop_event.is_set():
                     break
                 raw = stream.read(FRAME_SAMPLES)
+                # sounddevice.RawInputStream returns (buffer, overflowed).
+                if isinstance(raw, tuple):
+                    raw, overflowed = raw
+                    if overflowed:
+                        raise VoiceAudioError("麦克风数据溢出，请重试。")
                 frame = bytes(raw)
                 if not frame:
                     continue

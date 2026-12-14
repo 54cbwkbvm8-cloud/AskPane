@@ -1,15 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { VoiceSettings } from '../components/voice'
+import { listen } from '@tauri-apps/api/event'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { version } from '../../package.json'
 import { SettingsNavigation, SettingsRow, SettingsSection } from '../components/layout'
 import type { IconName } from '../components/icons'
 import { ProfileAvatar } from '../components/profile-avatar'
 import { Avatar, Badge, Button, Input, Switch, Textarea } from '../components/ui/controls'
 import { AlertDialog, SegmentedControl } from '../components/ui/surfaces'
-import { configureAi, getWindowOptions, native, performPet, safeMessage, saveAiKey, updateWindow,
-  type AiSettings, type AiSettingsInput, type AiStatus, type PetAction, type PetStatus, type WindowAction } from '../desktop/api'
+import { configureAi, getWindowOptions, native, performPet, safeMessage, saveAiKey, saveWindowOpacity, updateWindow,
+  type Persona, type AiSettings, type AiSettingsInput, type AiStatus, type PetAction, type PetStatus, type WindowAction } from '../desktop/api'
 import { themes, type Emphasis, type Theme } from '../design/theme'
+import { ShortcutSettings } from './shortcut-settings'
 
 type SettingsProps = {
+  startCategory?: string
   theme: Theme
   setTheme: (theme: Theme) => void
   reduced: boolean
@@ -49,10 +53,11 @@ const windowRows = [
   ['topmost', '保持置顶', '在普通桌面窗口上方显示'],
   ['passive', '唤出时不抢焦点', '点击输入框或托盘图标进入正常输入模式'],
   ['compact', '紧凑窗口', '缩小原生窗口，适合桌面边缘'],
-  ['shortcut', '全局快捷键', 'Ctrl + Alt + F10 显示或隐藏窗口'],
+  ['close_to_tray', '关闭时隐藏到托盘', '关闭后仍可从通知区或全局快捷键唤回。'],
+  ['restore_position', '记住窗口位置和大小', '下次启动时还原到可用显示器范围内。'],
 ] as const
 
-type AiDraft = Pick<AiSettingsInput, 'model' | 'mode'> & { timeout: string; prompt: string }
+type AiDraft = Pick<AiSettingsInput, 'model' | 'mode'> & { timeout: string; prompt: string; persona?: Persona }
 
 function requireSettings(result: AiSettings | null) {
   if (!result) throw 'config_error'
@@ -60,7 +65,7 @@ function requireSettings(result: AiSettings | null) {
 }
 
 function draftFor(settings: AiSettings): AiDraft {
-  return { model: settings.model, mode: settings.mode, timeout: String(settings.timeout_seconds), prompt: settings.system_prompt ?? '' }
+  return { model: settings.model, mode: settings.mode, timeout: String(settings.timeout_seconds), prompt: settings.system_prompt ?? '', persona: settings.persona }
 }
 
 function AiPreferences({ category, aiStatus, onSaved }: {
@@ -122,6 +127,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
   const settingSummary = unsupported ? '旧配置无法安全读取。请保存此处的设置或恢复默认后再连接。'
     : saved.source === 'legacy' ? '当前值来自旧版。保存后将使用新版设置文件。' : '更改将在之后的请求中生效。'
 
+  const persona: Persona = current.persona ?? { strength: 'light', style: 'classmate', prompt: '' }
   function update<K extends keyof AiDraft>(field: K, value: AiDraft[K]) {
     setDraft(previous => previous && { ...previous, [field]: value })
   }
@@ -144,7 +150,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
       return
     }
     const next: AiSettingsInput = { schema_version: 1, model: current.model, mode: current.mode,
-      timeout_seconds: timeout, system_prompt: prompt }
+      timeout_seconds: timeout, system_prompt: prompt, ...(current.persona ? { persona: current.persona } : {}) }
     void perform(async () => accept(await configureAi({ kind: 'update', settings: next }), 'AI 设置已保存。'))
   }
 
@@ -184,6 +190,24 @@ function AiPreferences({ category, aiStatus, onSaved }: {
               <option value="quiz">搜题模式</option><option value="global_assistant">助手模式</option>
             </select>
           </SettingsRow>
+          <SettingsRow title="奶蛙人设" description="控制语气强度，不影响搜题步骤和安全规则。">
+            <select className="ui-field" aria-label="人设强度" disabled={working} value={persona.strength}
+              onChange={event => update('persona', { ...persona, strength: event.target.value as Persona['strength'] })}>
+              <option value="off">关闭</option><option value="light">轻度</option><option value="full">完整</option>
+            </select>
+          </SettingsRow>
+          {persona.strength !== 'off' && <>
+            <SettingsRow title="说话风格" description="选择奶蛙的回答语气。">
+              <select className="ui-field" aria-label="说话风格" disabled={working} value={persona.style}
+                onChange={event => update('persona', { ...persona, style: event.target.value as Persona['style'] })}>
+                <option value="classmate">池边同桌</option><option value="lab">实验台奶蛙</option><option value="slow">慢慢游</option>
+              </select>
+            </SettingsRow>
+            <SettingsRow title="语气偏好" description="随请求发给 DeepSeek，请勿填写个人隐私或密钥。">
+              <Textarea aria-label="语气偏好" value={persona.prompt} rows={3} maxLength={1200} disabled={working}
+                onChange={event => update('persona', { ...persona, prompt: event.target.value })} />
+            </SettingsRow>
+          </>}
           <SettingsRow id="setting-ai-prompt" title="系统提示词" description="留空使用模式默认提示词。自定义内容将随聊天请求发给 DeepSeek。">
             <Textarea aria-labelledby="setting-ai-prompt" value={current.prompt} rows={4} maxLength={4096} disabled={working}
               style={{ width: 'min(300px, 100%)', resize: 'vertical' }} onChange={event => update('prompt', event.target.value)} />
@@ -279,21 +303,47 @@ function HistoryPreferences({ historyEnabled, restoreLast, onHistory, onDeleteSa
 }
 
 export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus, onKeySaved, historyEnabled, restoreLast, onHistory, onDeleteSavedHistory,
-  emphasis, setEmphasis, fontScale, setFontScale, userAvatar, onAvatarChange }: SettingsProps) {
-  const [category, setCategory] = useState('appearance')
-  const [options, setOptions] = useState({ topmost: true, passive: false, compact: false, shortcut: true })
+  emphasis, setEmphasis, fontScale, setFontScale, userAvatar, onAvatarChange, startCategory }: SettingsProps) {
+  const [category, setCategory] = useState(startCategory ?? 'appearance')
+  const [options, setOptions] = useState({ topmost: true, passive: false, compact: false, close_to_tray: true, restore_position: true, opacity: 100 })
+  const [transparency, setTransparency] = useState(100)
   const [working, setWorking] = useState(false)
   const [pet, setPet] = useState<PetStatus | null>(null)
+  const petRevision = useRef(0)
   const [notice, setNotice] = useState('')
   const current = categories.find(item => item.id === category) ?? categories[1]
   useEffect(() => {
-    if (!native || (category !== 'general' && category !== 'shortcuts')) return
+    if (!native || category !== 'general') return
     let active = true
     void getWindowOptions().then(result => {
-      if (active) setOptions({ topmost: result.topmost, compact: result.compact, passive: result.passive, shortcut: result.hotkey })
+      if (!active) return
+      setOptions(result)
+      setTransparency(result.opacity)
+      if (result.configuration_error) setNotice(safeMessage('ui_configuration'))
     }).catch(() => { if (active) setNotice('无法读取原生窗口状态。') })
     return () => { active = false }
   }, [category])
+
+  useEffect(() => {
+    if (!native || category !== 'pet') return
+    let active = true
+    const refresh = async () => {
+      const requested = ++petRevision.current
+      try {
+        const status = await performPet('status', dark)
+        if (active && requested === petRevision.current) setPet(status)
+      } catch (error) {
+        if (active && requested === petRevision.current) setNotice(safeMessage(error))
+      }
+    }
+    void refresh()
+    const subscription = listen('naiwa-pet-state-changed', () => { if (active) void refresh() })
+    void subscription.catch(error => { if (active) setNotice(safeMessage(error)) })
+    return () => {
+      active = false
+      void subscription.then(unlisten => unlisten(), () => undefined)
+    }
+  }, [category, dark])
 
   async function toggle(operation: Exclude<WindowAction, 'activate'>, enabled: boolean) {
     setNotice('')
@@ -308,8 +358,10 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
   async function petAction(action: PetAction) {
     setWorking(true)
     setNotice('')
+    const requested = ++petRevision.current
     try {
-      setPet(await performPet(action, dark))
+      const status = await performPet(action, dark)
+      if (petRevision.current === requested) setPet(status)
     } catch (error) {
       setNotice(safeMessage(error))
     } finally {
@@ -336,21 +388,30 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
           <SegmentedControl label="字号比例" options={fontOptions} value={String(fontScale)} onValueChange={value => setFontScale(Number(value))} />
         </SettingsRow>
       </SettingsSection>}
-      {(category === 'general' || category === 'shortcuts') && <SettingsSection title={category === 'general' ? 'Windows 窗口' : '系统快捷键'}>
-        {windowRows.filter(([key]) => category === 'shortcuts' ? key === 'shortcut' : key !== 'shortcut').map(([key, name, description]) =>
+      {category === 'general' && <SettingsSection title="Windows 窗口">
+        {windowRows.map(([key, name, description]) =>
           <SettingsRow key={key} id={`label-${key}`} title={name} description={description}>
             <Switch aria-labelledby={`label-${key}`} disabled={!native} checked={options[key]} onCheckedChange={enabled => void toggle(key, enabled)} />
           </SettingsRow>)}
+        <SettingsRow title="窗口不透明度" description={`当前 ${options.opacity}%`}>
+          <Input type="range" aria-label="窗口不透明度" min={70} max={100} step={1} value={transparency} disabled={!native || working}
+            onChange={event => setTransparency(event.currentTarget.valueAsNumber)} />
+          <Button disabled={!native || working || options.opacity === transparency} onClick={() => {
+            setWorking(true)
+            void saveWindowOpacity(transparency).then(() => setOptions(current => ({ ...current, opacity: transparency })))
+              .catch(error => setNotice(safeMessage(error))).finally(() => setWorking(false))
+          }}>应用透明度</Button>
+        </SettingsRow>
       </SettingsSection>}
+      {category === 'shortcuts' && <ShortcutSettings />}
       {(category === 'models' || category === 'modes') && <AiPreferences category={category} aiStatus={aiStatus} onSaved={onKeySaved} />}
-      {category === 'voice' && <SettingsSection title="语音输入">
-        <SettingsRow title="本地语音识别" description="语音系统迁移后可在此设置麦克风与模型"><Badge>尚未接入</Badge></SettingsRow>
-      </SettingsSection>}
+      {category === 'voice' && <VoiceSettings />}
       {category === 'pet' && <SettingsSection title="桌宠联动">
-        <SettingsRow title="测试会话" description={pet?.trusted ? `已验证身份 · ${pet.visible ? '可见' : '隐藏'}${pet.visibility_event ? ' · 收到可见性事件' : ''}` : '等待启动本地桌宠'}>
+        <SettingsRow title="快捷对话" description="右键桌宠选择“打开对话”。仅快捷对话的回答会显示在桌面气泡中。" />
+        <SettingsRow title="桌宠状态" description={pet?.trusted ? `已验证身份 · ${pet.visible ? '可见' : '隐藏'}${pet.visibility_event ? ' · 收到可见性事件' : ''}` : '等待启动本地桌宠'}>
           <Button disabled={!native || working} onClick={() => void petAction('start')}>启动桌宠</Button>
           <Button disabled={working || !pet?.trusted} onClick={() => void petAction('toggle')}>切换显隐</Button>
-          <Button disabled={working || !pet?.trusted} onClick={() => void petAction('bubble')}>测试气泡</Button>
+          <Button disabled={working || !pet?.trusted} onClick={() => void petAction('dismiss')}>收起气泡</Button>
           <Button disabled={working || !pet?.trusted} onClick={() => void petAction('stop')}>停止桌宠</Button>
         </SettingsRow>
       </SettingsSection>}

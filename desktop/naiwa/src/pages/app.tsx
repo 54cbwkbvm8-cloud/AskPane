@@ -1,16 +1,19 @@
+import { VoiceDialog } from '../components/voice'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { listen } from '@tauri-apps/api/event'
 import { AnimatePresence, motion, MotionConfig, useAnimationControls, useReducedMotion } from 'motion/react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { AttachmentChip, ChatMessage, Composer, ScrollToBottom } from '../components/chat'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { AttachmentChip, ChatMessage, Composer, ScreenshotPreview, ScrollToBottom } from '../components/chat'
 import { Icon } from '../components/icons'
 import { Button, Input, Textarea } from '../components/ui/controls'
-import { Dialog } from '../components/ui/surfaces'
+import { Dialog, Select, SegmentedControl } from '../components/ui/surfaces'
 import { AppSidebar, MobileSidebar, WindowTitleBar } from '../components/layout'
 import { ConnectionStatus, EmptyState, ErrorState } from '../components/ui/status'
 import { syntheticConversation } from './sample'
-import { appearancePreferences, getAiStatus, getWindowOptions, inputFits, native, safeMessage, updateWindow, type AiStatus } from '../desktop/api'
+import { performPet, appearancePreferences, configureAi, getAiStatus, getWindowOptions, inputFits, native, safeMessage, updateWindow, type AiStatus, type ShortcutAction } from '../desktop/api'
 import { initialAppearance, resolveTheme, saveAppearance, setDesignTokens, type Appearance } from '../design/theme'
 import { useChat } from '../state/use-chat'
+import { useCapture } from '../state/use-capture'
 import { useAttachments, describeAttachment, canRetryAttachment } from '../state/use-attachments'
 import { loadProfileAvatar } from '../components/profile-avatar'
 import { Settings } from './settings'
@@ -49,12 +52,19 @@ export function App() {
   const [maximized, setMaximized] = useState(false)
   const [compacted, setCompacted] = useState(false)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
+  const [quick, setQuick] = useState<string | null>(null)
+  const [settingsStart, setSettingsStart] = useState('appearance')
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
   const [serviceLabel, setServiceLabel] = useState('正在检查 AI 服务…')
   const chat = useChat(demoConversation, aiStatus, setServiceLabel)
   const attachments = useAttachments(setNotice)
+  const capture = useCapture(setNotice)
+  const [captureDisplay, setCaptureDisplay] = useState<string | null>(null)
+  const [recognized, setRecognized] = useState<string | null>(null)
+  const [pictureOpen, setPictureOpen] = useState(false)
   const { messages, busy } = chat
   const [chatAction, setChatAction] = useState<ChatAction | null>(null)
   const [actionText, setActionText] = useState<string | null>(null)
@@ -129,6 +139,7 @@ export function App() {
         if (!alive || current !== ticket) return
         setMaximized(isMaximized)
         setCompacted(options.compact)
+        document.body.style.setProperty('--window-opacity', String(options.opacity / 100))
       }).catch(() => undefined)
     }
     sync()
@@ -176,9 +187,87 @@ export function App() {
     return () => { mounted = false }
   }, [])
 
+  const petEvent = useEffectEvent((action: string) => {
+    if (action === 'stop') { chat.stop(); return }
+    if (action === 'close') return
+    if (action === 'settings' || action === 'about') {
+      setSettingsStart(action === 'about' ? 'about' : 'appearance')
+      navigate('settings')
+      return
+    }
+    if (action === 'screen' || action === 'region') {
+      navigate('chat')
+      setCaptureDisplay(null)
+      void capture.open(action)
+      return
+    }
+    navigate('chat')
+    if (action === 'chat' && !busy) setQuick('')
+    if (action === 'show') scrollToLatest()
+    if (action === 'copy') {
+      const last = [...messages].reverse().find(message => message.author === 'assistant' && message.body)
+      if (last) void navigator.clipboard.writeText(last.body).then(() => setNotice('已复制上一条回答。'), () => setNotice('复制失败，请在消息旁点击复制。'))
+    }
+  })
+  useEffect(() => {
+    if (native) void performPet('theme', mode === 'dark').catch(() => undefined)
+  }, [mode])
+
+  const selectMode = useEffectEvent(async (action: ShortcutAction | 'settings') => {
+    if (action === 'settings') { navigate('settings'); return }
+    if (action === 'region' || action === 'screen') {
+      navigate('chat')
+      setCaptureDisplay(null)
+      void capture.open(action)
+      return
+    }
+    if (action !== 'quiz' && action !== 'assistant') return
+    navigate('chat')
+    const mode = action === 'quiz' ? 'quiz' : 'global_assistant'
+    try {
+      const current = await configureAi({ kind: 'get' })
+      if (!current) throw 'ai_configuration'
+      if (current.mode !== mode) {
+        const { schema_version, model, timeout_seconds, system_prompt, persona } = current
+        await configureAi({ kind: 'update', settings: { schema_version, model, mode, timeout_seconds, system_prompt, persona } })
+      }
+      setAiStatus(await getAiStatus())
+    } catch (error) {
+      setNotice(safeMessage(error))
+    }
+  })
+  useEffect(() => {
+    if (!native) return
+    let live = true
+    const petEvents = listen<string>('naiwa-pet-action', event => { if (live) petEvent(event.payload) })
+    void petEvents.catch(error => { if (live) setNotice(safeMessage(error)) })
+    const subscribed = listen<ShortcutAction | 'settings'>('naiwa-shortcut', event => {
+      if (live) void selectMode(event.payload)
+    })
+    void subscribed.catch(error => { if (live) setNotice(safeMessage(error)) })
+    const opacity = listen<number>('naiwa-window-opacity', event => {
+      if (live) document.body.style.setProperty('--window-opacity', String(event.payload / 100))
+    })
+    void opacity.catch(error => { if (live) setNotice(safeMessage(error)) })
+    const alerts = listen<string>('naiwa-system-error', event => { if (live) setNotice(safeMessage(event.payload)) })
+    void alerts.catch(error => { if (live) setNotice(safeMessage(error)) })
+    return () => {
+      live = false
+      for (const subscription of [subscribed, opacity, alerts, petEvents]) void subscription.then(stop => stop(), () => undefined)
+    }
+  }, [])
+
   function discardDraft() {
     setDraft('')
-    if (native) void attachments.clear()
+    if (native) {
+      setQuick(null)
+      void attachments.clear()
+      void performPet('dismiss', false).catch(() => undefined)
+      if (capture.picture || capture.pending) void capture.remove()
+    }
+    setRecognized(null)
+    setPictureOpen(false)
+    setVoiceOpen(false)
     setNotice('')
   }
 
@@ -191,8 +280,8 @@ export function App() {
     requestAnimationFrame(() => editor.current?.focus())
   }
 
-  function submit(ids?: number[]) {
-    if (!chat.send(draft.trim() || (ids?.length ? '请分析这些附件。' : ''), undefined, ids)) return false
+  function submit(ids?: number[], imageGrant?: string) {
+    if (!chat.send(draft.trim() || (imageGrant ? '请分析这张图片。' : ids?.length ? '请分析这些附件。' : ''), undefined, ids, imageGrant)) return false
     setDraft('')
     setNotice('')
     followBottom.current = true
@@ -287,6 +376,8 @@ export function App() {
     if (scroller) scroller.scrollTop = scroller.scrollHeight
   }
 
+  const displaySelection = capture.entry && (captureDisplay ??
+    String(Math.max(0, capture.entry.displays.findIndex(display => display.preferred))))
   const topic = chat.activeSession?.title === '新对话' || !chat.activeSession?.title
     ? '当前对话' : chat.activeSession.title
   const modeLabel = aiStatus?.mode === 'quiz' ? '搜题模式' : '助手模式'
@@ -354,16 +445,25 @@ export function App() {
                   {(notice || chat.notice || invalid) && <div className="column"><ErrorState>{notice || chat.notice || '问题超过 2,000 字节，请缩短后发送。'}</ErrorState></div>}
                   <Composer draft={draft} busy={busy} stopping={chat.stopping} invalid={invalid || chat.loading || chat.mutating || attachments.parsing} onDraft={setDraft} onSend={send} onStop={chat.stop} editor={editor}
                     model={aiStatus ? `${modeLabel} · ${aiStatus.model}` : modeLabel}
+                    onCapture={native ? () => { setCaptureDisplay(null); void capture.open('region') } : undefined}
+                    onVoice={native ? () => setVoiceOpen(true) : undefined}
                     onAttachments={native ? () => { void attachments.choose() } : undefined}
                     hasAttachments={attachments.items.some(item => item.state === 'ok')}
                     onIntent={native ? () => { void updateWindow('activate', true).then(() => editor.current?.focus()).catch(() => undefined) } : undefined}>
+                    {capture.picture && <div className="capture-preview" role="group"
+                      aria-label={`截图预览 ${capture.picture.width} × ${capture.picture.height} 像素`}>
+                      <ScreenshotPreview src={capture.picture.url} onRemove={() => void capture.remove()} />
+                      <div><Button type="button" variant="ghost" onClick={() => setPictureOpen(true)}>查看与识别</Button>
+                        <p className="muted">{capture.picture.width} × {capture.picture.height} 像素 · 仅在本机预览，文字问答不会上传截图</p>
+                      </div>
+                    </div>}
                     {attachments.items.map(item => <AttachmentChip key={item.id} name={item.name}
                       detail={describeAttachment(item)} error={!['ok', 'queued', 'parsing'].includes(item.state)}
                       onDetails={() => attachments.setDetailId(item.id)} onRemove={() => { void attachments.remove(item.id) }} />)}
                   </Composer>
                 </div>
               </>}
-              {page === 'settings' && <Settings theme={theme} setTheme={choice => applyAppearance({ theme: choice })} reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={mode === 'dark'} aiStatus={aiStatus}
+              {page === 'settings' && <Settings key={settingsStart} startCategory={settingsStart} theme={theme} setTheme={choice => applyAppearance({ theme: choice })} reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={mode === 'dark'} aiStatus={aiStatus}
                 emphasis={emphasis} setEmphasis={choice => applyAppearance({ emphasis: choice })} fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
                 userAvatar={userAvatar} onAvatarChange={setUserAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
                 onHistory={async (enabled, restoreLast) => {
@@ -385,6 +485,53 @@ export function App() {
           </AnimatePresence>
         </main>
       </div>
+      {quick !== null && <Dialog open title="桌宠快捷对话" description="使用当前会话上下文和模型。回答会出现在桌面气泡及主窗口，请注意周围环境。"
+        onOpenChange={open => { if (!open) setQuick(null) }}
+        actions={<><Button onClick={() => setQuick(null)}>取消</Button><Button variant="primary" disabled={busy || !quick.trim() || !inputFits(quick) || chat.loading || chat.mutating}
+          onClick={() => { if (chat.send(quick.trim(), undefined, undefined, undefined, mode === 'dark')) setQuick(null) }}>发送并显示气泡</Button></>}>
+        <Textarea autoFocus aria-label="快捷提问" value={quick} rows={3} onChange={event => setQuick(event.target.value)} />
+      </Dialog>}
+      {voiceOpen && <VoiceDialog close={() => setVoiceOpen(false)} insert={text => {
+        setDraft(value => value + text)
+        setVoiceOpen(false)
+        requestAnimationFrame(() => editor.current?.focus())
+      }} />}
+      {capture.entry && displaySelection !== null && <Dialog open title="屏幕截图" onOpenChange={open => { if (!open) capture.close() }}
+        description="截图只保存在内存中，用于本地预览。请在确认前检查所选屏幕。"
+        actions={<><Button onClick={capture.close} disabled={capture.pending}>取消</Button>
+          <Button variant="primary" disabled={capture.pending} onClick={() => {
+            if (capture.entry) void capture.start(capture.entry.mode, capture.entry.displays[Number(displaySelection)])
+          }}>继续截图</Button></>}>
+        <div className="capture-options">
+          <Button disabled={capture.pending} onClick={() => { capture.close(); void capture.pick() }}>从本地选择图片</Button>
+          <SegmentedControl label="截图范围" value={capture.entry.mode} options={[{ value: 'region', label: '区域截图' }, { value: 'screen', label: '全屏截图' }]}
+            onValueChange={value => { if (!capture.pending && (value === 'region' || value === 'screen')) void capture.open(value) }} />
+          <Select label="显示器" value={displaySelection} onChange={setCaptureDisplay}
+            options={capture.entry.displays.map(({ bounds, scale }, index) => ({
+              value: String(index), label: `显示器 ${index + 1} · ${bounds.width} × ${bounds.height} · ${Math.round(scale * 100)}%`
+            }))} />
+          {notice && <p role="status" className="setting-notice">{notice}</p>}
+        </div>
+      </Dialog>}
+      {capture.picture && pictureOpen && <Dialog open title="图片预览" description="提取文字在本机进行。只有单独确认图片提问才会发送整张图片，普通发送不含图片。"
+        onOpenChange={open => { setPictureOpen(open); if (!open) setRecognized(null) }}
+        actions={<>
+          <Button disabled={capture.pending} onClick={() => void capture.process('extract', setRecognized)}>本机提取文字</Button>
+          {recognized !== null && <Button disabled={!recognized.trim() || !inputFits(draft + recognized)} onClick={() => {
+            setDraft(value => value + recognized); setRecognized(null); setPictureOpen(false)
+          }}>填入输入框</Button>}
+          {aiStatus?.images && <Button variant="primary" disabled={busy || invalid || chat.mutating || chat.loading || capture.pending || attachments.items.length > 0}
+            onClick={() => void capture.process('authorize', grant => {
+              if (submit(undefined, grant)) {
+                capture.forget(); setRecognized(null); setPictureOpen(false)
+              }
+            })}>随问题发送图片</Button>}
+        </>}>
+        <img className="capture-expanded" src={capture.picture.url} alt="待处理图片" />
+        {recognized !== null && <Textarea aria-label="本机识别结果" value={recognized} onChange={event => setRecognized(event.target.value)} />}
+        {recognized !== null && !inputFits(draft + recognized) && <p role="status">请精简文字后再填入。</p>}
+        <p className="muted">{aiStatus?.images ? attachments.items.length ? '请先移除普通附件，再发送图片。' : '图片提问将使用当前输入框的问题，可能产生费用。' : '当前模型未确认支持图片输入，可提取文字后编辑发送。'}</p>
+      </Dialog>}
       {attachmentDetail && <Dialog open title="附件详情" description={attachmentDetail.name}
         onOpenChange={open => { if (!open) attachments.setDetailId(null) }}
         actions={canRetryAttachment(attachmentDetail) ? <>

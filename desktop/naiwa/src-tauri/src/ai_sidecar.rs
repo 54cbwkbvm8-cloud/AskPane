@@ -54,6 +54,12 @@ pub struct Start {
     #[cfg(windows)]
     #[serde(skip)]
     pub(crate) selected: Vec<crate::attachments::Confirmed>,
+    #[cfg(windows)]
+    #[serde(default, rename = "imageGrant")]
+    pub(crate) image_grant: Option<String>,
+    #[cfg(windows)]
+    #[serde(skip)]
+    pub(crate) picture: Option<Vec<u8>>,
 }
 
 impl Start {
@@ -159,12 +165,22 @@ pub enum SettingsAction {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct Persona {
+    strength: String,
+    style: String,
+    prompt: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsInput {
     schema_version: u8,
     model: String,
     mode: String,
     timeout_seconds: u16,
     system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<Persona>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -178,6 +194,8 @@ pub struct SettingsData {
     mode: String,
     timeout_seconds: u16,
     system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<Persona>,
     credential: CredentialState,
 }
 
@@ -426,6 +444,15 @@ impl AiService {
                 start["attachments"] =
                     serde_json::to_value(&request.selected).map_err(|_| Error::BadInput)?;
             }
+            #[cfg(windows)]
+            if let Some(png) = request.picture.as_ref() {
+                use tokio::io::AsyncWriteExt;
+                start["pictureBytes"] = json!(png.len());
+                ipc::write(&mut stdin, &start, FRAME_LIMIT).await?;
+                stdin.write_all(png).await?;
+                stdin.flush().await?;
+                return Ok(());
+            }
             ipc::write(&mut stdin, &start, FRAME_LIMIT).await
         });
         tokio::select! {
@@ -478,7 +505,7 @@ impl AiService {
     }
 }
 
-fn worker_command() -> Result<Command, Error> {
+pub(crate) fn worker_command() -> Result<Command, Error> {
     let path = bundled(&["sidecars", "python", "naiwa-ai.exe"])?;
     let mut command = Command::new(&path);
     command
@@ -631,6 +658,10 @@ mod tests {
             attachment_ids: Vec::new(),
             #[cfg(windows)]
             selected: Vec::new(),
+            #[cfg(windows)]
+            image_grant: None,
+            #[cfg(windows)]
+            picture: None,
         };
         for invalid in [
             json!({"kind":"chunk","seq":2,"text":"out of order"}),

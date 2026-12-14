@@ -1,4 +1,5 @@
 """Wire-level service cases and real Provider traffic in a Qt-free subprocess."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,29 @@ class AIServiceContract(unittest.TestCase):
             self.assertEqual(receive(child.stdout)["kind"], "completed")
             self.assertEqual(len(calls), 1)
             self.finish(child)
+
+    def test_png_attachment_crosses_real_http_and_uses_local_data_uri(self):
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+        with synthetic_http() as (url, calls, _):
+            child = self.service(url)
+            self.start(child, pictureBytes=len(png))
+            child.stdin.write(png)
+            child.stdin.flush()
+            self.assertEqual([receive(child.stdout)["kind"] for _ in range(3)], ["chunk", "chunk", "completed"])
+            content = calls[0]["messages"][-1]["content"]
+            self.assertEqual(content[0], {"type": "text", "text": "合成问题"})
+            self.assertEqual(content[1]["image_url"]["url"], "data:image/png;base64," + base64.b64encode(png).decode())
+            self.finish(child)
+
+    def test_invalid_image_never_reaches_http(self):
+        with synthetic_http() as (url, calls, _):
+            child = self.service(url)
+            self.start(child, pictureBytes=64)
+            child.stdin.write(bytes(64))
+            child.stdin.flush()
+            self.assertEqual(receive(child.stdout)["code"], "bad_input")
+            self.finish(child)
+            self.assertEqual(calls, [])
 
     def test_attachment_preview_is_local_and_confirmed_text_reaches_provider(self):
         with TemporaryDirectory() as root, synthetic_http() as (url, calls, _):

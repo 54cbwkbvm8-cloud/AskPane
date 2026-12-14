@@ -1,0 +1,6 @@
+{
+  "identifier": "capture-overlay",
+  "description": "Select a region from the single local snapshot owned by this window.",
+  "windows": ["capture"],
+  "permissions": ["allow-screenshot-control", "allow-screenshot-pixels"]
+}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import importlib.util
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import random
 import subprocess
 import time
+import traceback
 
 spec = importlib.util.spec_from_file_location('m11_perf', Path(__file__).with_name('native-perf.py'))
 perf = importlib.util.module_from_spec(spec)
@@ -259,6 +261,59 @@ def compact_checks(hwnd):
                    'Window did not leave compact mode')
 
 
+def check_passive_policy(hwnd, iteration, profile):
+    # Clicking the editor and restoring from the tray activate only the current
+    # presentation. M5 keeps the user's preference for the next global reveal.
+    policy = profile / 'Local' / 'NaiwaModern' / 'window-policy-v1.json'
+
+    def verify_saved(expected):
+        # Windows may deny access to a replaced file during the rename.
+        # Recheck the same read only, never the button or the write.
+        denied = 0
+
+        def saved():
+            nonlocal denied
+            try:
+                data = json.loads(policy.read_text(encoding='utf-8'))
+            except PermissionError:
+                denied += 1
+                return False
+            return data.get('version') == 1 and data.get('passive') is expected
+
+        try:
+            smoke.wait_for(saved, 'Isolated policy did not match the requested state')
+        finally:
+            event('m5_policy_file', iteration=iteration, expected=expected, access_denials=denied)
+
+    smoke.wait_for(lambda: chat_active(hwnd), 'The chat was not restored after compact mode')
+    verify_saved(True)
+    hotkey_state(hwnd, False)
+    hotkey_state(hwnd, True)
+    smoke.wait_for(lambda: user.GetWindowLongPtrW(hwnd, -20) & smoke.NO_ACTIVATE,
+                   'The saved passive preference was lost after direct activation')
+    target = smoke.wait_for(lambda: smoke.point('输入你的问题', hwnd, clickable=True),
+                            'No active editor target after passive reveal')
+    smoke.click_owned_control(hwnd, target)
+    smoke.wait_for(lambda: user.GetForegroundWindow() == hwnd and
+                   not user.GetWindowLongPtrW(hwnd, -20) & smoke.NO_ACTIVATE,
+                   'Editor input did not reactivate the passively shown window')
+    open_settings(hwnd)
+    label = '唤出时不抢焦点'
+    navigate(hwnd, '通用', lambda: smoke.point(label, hwnd), 'Cannot return to general settings')
+    control = smoke.wait_for(lambda: smoke.point(label, hwnd, clickable=True), 'Missing passive preference')
+    smoke.click_owned_control(hwnd, control)
+    # Query WebView2 again after dispatch. Do not poll the old file with
+    # non-delete-sharing Python handles during the native replacement.
+    smoke.wait_for(lambda: smoke.point(label, hwnd, clickable=True), 'Passive setting disappeared')
+    verify_saved(False)
+    hotkey_state(hwnd, False)
+    hotkey_state(hwnd, True)
+    smoke.wait_for(lambda: user.GetForegroundWindow() == hwnd and
+                   not user.GetWindowLongPtrW(hwnd, -20) & smoke.NO_ACTIVATE,
+                   'Disabling passive mode did not restore an active global reveal')
+    event('m5_policy_reset', iteration=iteration, passive_reapplied=True, active_restored=True)
+
+
 def window_combinations(hwnd, pid, seed):
     def toggle_hotkey():
         hotkey_state(hwnd, False)
@@ -359,6 +414,12 @@ def exit_after_interaction(hwnd, pet, before_selection):
         smoke.tray_exit(pid, before_selection=before_selection)
 
 def run(exe, output, args, sample):
+    with ExitStack() as setup:
+        reader = setup.enter_context(smoke.prepare_reader()) if args.m5_guard else None
+        return run_with_reader(exe, output, args, sample, reader)
+
+
+def run_with_reader(exe, output, args, sample, reader):
     slot = f'fresh-{min(sample, args.fresh_runs)}' if args.fresh_runs else 'reused'
     profile = output / 'profiles' / slot
     reused = (profile / 'webview').is_dir()
@@ -369,9 +430,14 @@ def run(exe, output, args, sample):
     process = subprocess.Popen([exe], env=env, cwd=exe.parent)
     hwnd = None
     try:
-        with perf.ProcessTrace(process.pid) as trace:
+        with perf.ProcessTrace(process.pid) as trace, ExitStack() as guards:
             try:
                 hwnd = smoke.wait_for(lambda: smoke.find(pid=process.pid), 'Native app failed to open')
+                if args.m5_guard:
+                    spec = importlib.util.spec_from_file_location('native_m5', Path(__file__).with_name('native-m5.py'))
+                    capture = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(capture)
+                    guards.enter_context(capture.main_guard(smoke, event, chat_active, hwnd, process.pid, reader))
                 smoke.wait_for(lambda: user.IsWindowVisible(hwnd), 'Native app failed to become visible')
                 visible = time.perf_counter()
                 smoke.wait_for(lambda: smoke.point('输入你的问题', hwnd), 'WebView2 editor missing')
@@ -407,11 +473,15 @@ def run(exe, output, args, sample):
                         if M3:
                             navigate(hwnd, '通用', lambda: smoke.point('唤出时不抢焦点', hwnd),
                                      'Native window settings category did not open')
-                        smoke.activation_checks(hwnd)
+                        proof = output if M3 and iteration == 1 else None
+                        smoke.activation_checks(hwnd, evidence=proof)
                         direction = 1 if iteration % 2 else -1
-                        smoke.geometry_checks(hwnd, restore_from_tray=process.pid,
-                                              drag_offset=(18*direction, 20*direction), atomic=M3)
+                        smoke.geometry_checks(hwnd, restore_from_tray=process.pid, evidence=proof,
+                                              drag_offset=(18*direction, 20*direction), atomic=M3,
+                                              observe_resize=args.m5_guard)
                         compact_checks(hwnd)
+                        if args.m5_guard:
+                            check_passive_policy(hwnd, iteration, profile)
                         theme = rng.choice(('浅色','深色','跟随系统'))
                         if M3:
                             select_theme(hwnd, theme)
@@ -489,8 +559,10 @@ def run(exe, output, args, sample):
                     expected.add('pet')
                 assert {item['component'] for item in evidence['observed']} >= expected, 'Missing process identity'
             except (AssertionError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                sites = [(frame.name, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)
+                         if Path(frame.filename).name in ('native-stability.py', 'native-smoke.py')]
                 event('failed', sample=sample, group=args.group, error_type=type(error).__name__,
-                      reason=failure_reason(error), window=smoke.window_snapshot(hwnd) if hwnd else None)
+                      sites=sites, reason=failure_reason(error), window=smoke.window_snapshot(hwnd) if hwnd else None)
                 try:
                     if hwnd:
                         try:
@@ -532,6 +604,7 @@ def main():
     parser.add_argument('--diagnostic-hold', action='store_true')
     parser.add_argument('--navigation-check', action='store_true')
     parser.add_argument('--focus-preview', action='store_true')
+    parser.add_argument('--m5-guard', action='store_true')
     parser.add_argument('--m3', action='store_true')
     args = parser.parse_args()
     M3 = args.m3

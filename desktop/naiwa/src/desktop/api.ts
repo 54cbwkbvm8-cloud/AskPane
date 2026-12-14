@@ -6,10 +6,23 @@ export const maxInputBytes = 2000
 export type Chunk = { id: number; session: number; seq: number; text: string }
 export type HistoryItem = { role: 'user' | 'assistant'; content: string }
 export type AiStatus = { credential: 'configured' | 'missing'; model: string; mode: 'quiz' | 'global_assistant'; streaming: boolean; images: boolean; timeout_seconds: number }
-type AiRequest = { id: number; session: number; text: string; history: HistoryItem[]; attachmentIds?: number[] }
+type AiRequest = { id: number; session: number; text: string; history: HistoryItem[]; attachmentIds?: number[]; imageGrant?: string }
 type Terminal = { status: 'completed' | 'cancelled' } | { status: 'timed_out' | 'failed'; code: string }
-export type WindowAction = 'topmost' | 'passive' | 'compact' | 'activate' | 'shortcut'
-export type PetAction = 'start' | 'status' | 'toggle' | 'bubble' | 'stop'
+export type WindowAction = 'topmost' | 'passive' | 'compact' | 'activate' | 'shortcut' | 'close_to_tray' | 'restore_position'
+export type ShortcutAction = 'visibility' | 'assistant' | 'quiz' | 'pet' | 'region' | 'screen' | 'compact'
+export type ShortcutBindings = Partial<Record<ShortcutAction, string>>
+export type ShortcutSnapshot = {
+  revision: number; configured: ShortcutBindings; effective: Record<string, ShortcutAction>
+  problem: 'invalid' | 'duplicate' | 'conflict' | 'storage' | 'rollback' | 'stale' | null
+}
+type ShortcutOperation = { kind: 'read' } | { kind: 'reset'; revision: number }
+  | { kind: 'replace'; revision: number; bindings: ShortcutBindings }
+
+export function manageShortcuts(operation: ShortcutOperation) {
+  return invoke<ShortcutSnapshot>('shortcut_bindings', { operation })
+}
+
+export type PetAction = 'start' | 'status' | 'toggle' | 'stop' | 'thinking' | 'responding' | 'listening' | 'error' | 'idle' | 'dismiss' | 'theme' | { answer: { text: string } }
 export type PetStatus = { trusted: boolean; visible: boolean | null; state: string | null; visibility_event: boolean }
 
 export const inputFits = (text: string) => new TextEncoder().encode(text.trim()).length <= maxInputBytes
@@ -24,7 +37,8 @@ export function saveAiKey(key: string) {
   return invoke<void>('ai_save_key', { key })
 }
 
-export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & { schema_version: 1; system_prompt: string | null }
+export type Persona = { strength: 'off' | 'light' | 'full'; style: 'classmate' | 'lab' | 'slow'; prompt: string }
+export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & { schema_version: 1; system_prompt: string | null; persona?: Persona }
 export type AiSettings = AiSettingsInput & { credential: AiStatus['credential']; provider: 'deepseek'; origin: string; source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved' }
 type AiSettingsAction = { kind: 'get' | 'reset' | 'delete_key' | 'test_connection' }
   | { kind: 'update'; settings: AiSettingsInput }
@@ -75,7 +89,12 @@ export function updateWindow(operation: WindowAction, enabled: boolean) {
 }
 
 export function getWindowOptions() {
-  return invoke<{ passive: boolean; hotkey: boolean; compact: boolean; topmost: boolean }>('window_options')
+  return invoke<{ passive: boolean; hotkey: boolean; compact: boolean; topmost: boolean; close_to_tray: boolean;
+    restore_position: boolean; opacity: number; configuration_error: boolean }>('window_options')
+}
+
+export function saveWindowOpacity(percent: number) {
+  return invoke<void>('window_opacity', { percent })
 }
 
 export function performPet(action: PetAction, dark: boolean) {
@@ -84,6 +103,11 @@ export function performPet(action: PetAction, dark: boolean) {
 
 export function safeMessage(error: unknown) {
   switch (error) {
+    case 'capture_empty': return '请选择至少 4 × 4 个物理像素。'
+    case 'capture_limit': return '所选画面超过 829 万物理像素或图片大小上限。'
+    case 'capture_target': return '无法获取所选屏幕。请检查显示器、窗口焦点或受保护画面。'
+    case 'capture_busy': return '截图触发过于频繁，请稍后重试。'
+    case 'capture_pet': return '无法确认桌宠已安全隐藏。请检查可信连接后重试。'
     case 'ui_configuration': return '外观配置无法读取。原文件保留。'
     case 'attachment_consent': return '请先核对附件与发送范围。'
     case 'attachment_limit': return '每条消息最多添加 5 个文件。'
@@ -124,4 +148,33 @@ export function safeMessage(error: unknown) {
     case 'cancelled': return '已停止生成。'
     default: return '本地操作未完成。'
   }
+}
+
+export type CaptureMode = 'region' | 'screen'
+export type PixelBounds = { x: number; y: number; width: number; height: number }
+export type PixelPoint = [number, number]
+export type PixelSelection = { start: PixelPoint; end: PixelPoint }
+export type CaptureDisplay = { bounds: PixelBounds; scale: number; preferred: boolean }
+export type CaptureInfo = { width: number; height: number; source: CaptureMode | 'file'; ticket: number }
+
+type CaptureOperation = { kind: 'list' | 'pick_image' | 'frame' | 'cancel' | 'clear' }
+  | { kind: 'start'; request: number; mode: CaptureMode; bounds: PixelBounds }
+  | { kind: 'authorize' | 'extract'; ticket: number }
+  | { kind: 'outcome'; request: number }
+  | { kind: 'commit'; selection: PixelSelection }
+export type CaptureReply = { kind: 'displays'; displays: CaptureDisplay[] }
+  | { kind: 'pending' }
+  | { kind: 'extracted'; text: string }
+  | { kind: 'authorized'; grant: string }
+  | { kind: 'selecting'; bounds: PixelBounds }
+  | { kind: 'preview'; image: CaptureInfo }
+  | { kind: 'done' }
+
+export function manageCapture(operation: CaptureOperation) {
+  return invoke<CaptureReply>('screenshot_control', { operation })
+}
+
+export async function loadCaptureUrl() {
+  const bytes = await invoke<ArrayBuffer>('screenshot_pixels')
+  return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
 }

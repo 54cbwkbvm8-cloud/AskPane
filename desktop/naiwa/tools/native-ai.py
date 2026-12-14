@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import ctypes
 import importlib.util
 from pathlib import Path
@@ -29,11 +29,13 @@ FAILURES = {
 }
 
 
-def scenario(payload):
+def scenario(payload, *, navigation=False):
     question = payload['messages'][-1]['content']
     label = question.split()[0]
     if label == 'preview':
         return 'native_preview'
+    if navigation and label == 'stop':
+        return 'held_stream'
     if label in ('stop', 'crash'):
         return 'between_chunks'
     return FAILURES.get(label, ('native', None))[0]
@@ -157,34 +159,53 @@ def run(args):
     profile = args.output / 'profile'
     env = smoke.profile_env(profile)
     workspace = None
-    if args.workspace or args.picker_probe or args.recover_every_round or args.navigation_rounds:
+    if args.workspace or args.picker_probe or args.recover_every_round or args.navigation_rounds or args.capture_rounds or args.shortcut_rounds:
         spec = importlib.util.spec_from_file_location('native_workspace', Path(__file__).with_name('native-workspace.py'))
         workspace = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(workspace)
-        if args.workspace or args.recover_every_round or args.navigation_rounds:
+        if args.workspace or args.recover_every_round or args.navigation_rounds or args.capture_rounds or args.shortcut_rounds:
             env['NAIWA_M4_FIXTURE'] = '1'
-    endpoint = nullcontext((None, [], None)) if args.production else synthetic_http(scenario, isolate_profile=False)
-    with smoke.exclusive_native_desktop(), endpoint as (origin, calls, _):
+    endpoint = nullcontext((None, [], None)) if args.production else synthetic_http(
+        lambda payload: scenario(payload, navigation=bool(args.navigation_rounds)), isolate_profile=False)
+    with smoke.exclusive_native_desktop(), endpoint as (origin, calls, _), ExitStack() as setup:
         if origin:
             env['NAIWA_M2_FIXTURE_ORIGIN'] = origin
         if args.dom_soak:
             assert origin and not args.production
             env['NAIWA_M3_SOAK_FIXTURE'] = '1'
         prepared_key = None
-        if (args.workspace and args.minutes) or args.navigation_rounds:
+        if (args.workspace and args.minutes) or args.navigation_rounds or args.capture_rounds or args.shortcut_rounds:
             prepared_key = workspace.seed_provider(args.bundle, env, profile)
             event('m41_seeded', configured=True)
+        reader = None
+        if args.capture_rounds or args.shortcut_rounds or args.m5_system:
+            reader = setup.enter_context(smoke.prepare_reader())
         born = time.perf_counter()
         app = subprocess.Popen([str(args.bundle / 'naiwa-modern.exe')], env=env,
                                cwd=args.bundle, creationflags=subprocess.CREATE_NO_WINDOW)
         hwnd = None
         try:
-            with perf.ProcessTrace(app.pid) as trace:
+            with perf.ProcessTrace(app.pid) as trace, ExitStack() as guards:
                 hwnd = smoke.wait_for(lambda: smoke.find(pid=app.pid), 'WebView2 HWND did not appear')
+                if args.capture_rounds or args.shortcut_rounds or args.m5_system:
+                    spec = importlib.util.spec_from_file_location('native_m5', Path(__file__).with_name('native-m5.py'))
+                    capture = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(capture)
+                    guards.enter_context(capture.main_guard(smoke, event, stability.chat_active, hwnd, app.pid, reader))
                 label = 'AI 服务就绪 · 待配置 API Key' if args.production or ((args.workspace or args.recover_every_round) and prepared_key is None) else 'AI 服务就绪'
-                wait_text(hwnd, label)
+                proof = 'status_label'
+                if args.capture_rounds or args.shortcut_rounds:
+                    question = 'answer M5 合成服务就绪验证'
+                    count = len(calls)
+                    submit_accessibly(hwnd, question)
+                    smoke.wait_for(lambda: len(calls) == count + 1, 'Readiness question did not reach the isolated Provider')
+                    assert calls[-1]['stream'] and calls[-1]['messages'][-1]['content'] == question
+                    wait_text(hwnd, SUCCESS)
+                    proof = 'provider_response'
+                else:
+                    wait_text(hwnd, label)
                 event('ai_ready', elapsed_seconds=round(time.perf_counter() - born, 3),
-                      dpi=smoke.user.GetDpiForWindow(hwnd))
+                      dpi=smoke.user.GetDpiForWindow(hwnd), proof=proof)
                 if args.picker_probe:
                     workspace.picker_probe(sys.modules[__name__], args, hwnd, app.pid)
                 elif args.production:
@@ -195,6 +216,9 @@ def run(args):
                     wait_text(hwnd, CREDENTIAL)
                     assert smoke.screenshot(hwnd, args.output / 'ai-production.png')
                     event('ai_production_boundary', credential_missing=True)
+                elif args.capture_rounds or args.shortcut_rounds:
+                    action = capture.run if args.capture_rounds else capture.shortcuts
+                    action(sys.modules[__name__], args, hwnd, app.pid, calls)
                 elif args.navigation_rounds:
                     spec = importlib.util.spec_from_file_location(
                         'native_navigation_audit', Path(__file__).with_name('native-navigation-audit.py'))
@@ -219,8 +243,10 @@ def run(args):
                 if not args.production:
                     assert smoke.find('NaiwaDesktop.Source.v1'), 'Desktop pet unexpectedly stopped before exit'
                 elif args.pet:
-                    stability.pet_start(hwnd)
+                    pet, _ = stability.pet_start(hwnd)
                     event('ai_pet', connected=True)
+                    if args.m5_system:
+                        capture.production(sys.modules[__name__], args, hwnd, app.pid, pet)
                     smoke.invoke_named('切换显隐', hwnd)
                 try:
                     smoke.tray_exit(app.pid, before_selection=trace.mark_exit, controls=smoke.tray_controls())
@@ -248,6 +274,9 @@ def run(args):
             if app.poll() is None:
                 app.terminate()
                 app.wait(8)
+        setup.close()
+        if args.shortcut_rounds == 10:
+            capture.verify_shortcut_restart(sys.modules[__name__], args, env)
         if args.workspace:
             workspace.inspect_after_exit(profile, workspace_key, archive_title, check_avatar=not args.minutes)
             workspace.restart(sys.modules[__name__], args, env, profile, calls, archive_title)
@@ -505,6 +534,7 @@ def main():
     parser.add_argument('bundle', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--production', action='store_true')
+    parser.add_argument('--m5-system', action='store_true')
     parser.add_argument('--pet', action='store_true')
     parser.add_argument('--dom-soak', action='store_true')
     parser.add_argument('--visual', action='store_true')
@@ -514,6 +544,8 @@ def main():
     parser.add_argument('--recover-every-round', action='store_true')
     parser.add_argument('--workspace', action='store_true')
     parser.add_argument('--picker-probe', action='store_true')
+    parser.add_argument('--shortcut-rounds', type=int, choices=(1, 10), default=0)
+    parser.add_argument('--capture-rounds', type=int, choices=(1, 3, 30), default=0)
     parser.add_argument('--navigation-rounds', type=int, choices=(20,), default=0)
     run(parser.parse_args())
 

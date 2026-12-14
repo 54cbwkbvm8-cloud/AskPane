@@ -208,6 +208,20 @@ fn matches_draft(draft: &Draft, token: &str) -> bool {
     token.len() == 32 && draft.token == token && draft.created.elapsed() < DRAFT_TTL
 }
 
+pub(crate) fn picture(path: &Path) -> Result<image::RgbImage, Error> {
+    let bytes = read_file(path, FILE_LIMIT)?;
+    let rgba = decode(&bytes, None, IMAGE_EDGE, 3840 * 2160)?;
+    // Flatten transparent pixels onto white. Hidden RGB must not become visible.
+    Ok(image::RgbImage::from_fn(
+        rgba.width(),
+        rgba.height(),
+        |x, y| {
+            let [r, g, b, a] = rgba.get_pixel(x, y).0;
+            image::Rgb([r, g, b].map(|v| (255 - (255 - u16::from(v)) * u16::from(a) / 255) as u8))
+        },
+    ))
+}
+
 fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
     let metadata = fs::symlink_metadata(path).map_err(|_| Error::Io)?;
     if !metadata.is_file() || !(1..=limit).contains(&metadata.len()) {

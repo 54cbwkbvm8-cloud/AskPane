@@ -66,7 +66,7 @@ export function AttachmentChip({ name, error, onRemove, onDetails, detail }: { n
 }
 
 export function ScreenshotPreview({ src, onRemove }: { src: string; onRemove?: () => void }) {
-  return <figure className="screenshot-preview"><img src={src} alt="待发送的截图" />
+  return <figure className="screenshot-preview"><img src={src} alt="本地截图预览" />
     {onRemove && <IconButton aria-label="移除截图" onClick={onRemove}><Icon name="close" /></IconButton>}
   </figure>
 }
@@ -88,7 +88,9 @@ type ComposerProps = {
   onSend: (event: FormEvent) => void
   onStop: () => void
   onIntent?: () => void
+  onVoice?: () => void
   onAttachments?: () => void
+  onCapture?: () => void
   hasAttachments?: boolean
   editor?: Ref<HTMLTextAreaElement>
   children?: ReactNode
@@ -99,7 +101,7 @@ function PendingTool({ label, icon }: { label: string; icon: IconName }) {
   return <Tooltip text={`${label} · 尚未接入`}><span className="composer-tool" tabIndex={0} aria-label={`${label}，尚未接入`} role="button" aria-disabled="true"><Icon name={icon} /></span></Tooltip>
 }
 
-export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onAttachments, hasAttachments, editor, children, model }: ComposerProps) {
+export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children, model }: ComposerProps) {
   const form = useRef<HTMLFormElement>(null)
   const composing = useRef(false)
   useLayoutEffect(() => {
@@ -135,7 +137,9 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
     <div className="composer-toolbar">
       <div className="composer-tools">
         {onAttachments ? <Tooltip text="添加附件"><IconButton type="button" aria-label="添加附件" disabled={busy} onClick={onAttachments}><Icon name="paperclip" /></IconButton></Tooltip>
-          : <PendingTool label="附件" icon="paperclip" />}<PendingTool label="截图" icon="capture" /><PendingTool label="语音" icon="mic" />
+          : <PendingTool label="附件" icon="paperclip" />}
+        {onCapture ? <Tooltip text="屏幕截图"><IconButton type="button" aria-label="屏幕截图" disabled={busy} onClick={onCapture}><Icon name="capture" /></IconButton></Tooltip>
+          : <PendingTool label="截图" icon="capture" />}{onVoice ? <Tooltip text="语音输入"><IconButton type="button" aria-label="语音输入" disabled={busy} onClick={onVoice}><Icon name="mic" /></IconButton></Tooltip> : <PendingTool label="语音" icon="mic" />}
         {model && <span className="composer-model" title={model}>{model}</span>}
       </div>
       {busy || stopping ? <StopGeneratingButton stopping={stopping} onStop={onStop} />

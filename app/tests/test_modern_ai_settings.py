@@ -75,6 +75,18 @@ class ModernSettingsContract(unittest.TestCase):
             "credential": credential,
         }})
 
+    def test_persona_round_trip_and_invalid_style(self):
+        from ai_quiz_overlay.services.modern_ai_settings import ModernAISettingsStore
+        persona = {"strength": "full", "style": "lab", "prompt": "偏好简短回复"}
+        data = {**DEFAULTS, "persona": persona}
+        self.assert_settings(self.production("settings_update", settings=data), "saved", data)
+        store = ModernAISettingsStore(self.settings_path, self.legacy_path)
+        self.assertEqual(store.read().runtime().persona.style, "lab")
+        invalid = {**data, "persona": {**persona, "style": "other"}}
+        self.assertEqual(self.production("settings_update", settings=invalid)["kind"], "rejected")
+        self.assert_settings(self.production("settings_get"), "saved", data)
+        self.assertNotIn("persona", self.production("health")["data"])
+
     def test_read_import_and_reset_preserve_legacy_file_and_credential(self):
         self.assert_settings(self.production("settings_get"), "defaults")
         self.assertEqual(list(self.config_dir.iterdir()), [])

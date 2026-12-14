@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+import base64
 import json
 import struct
 import sys
@@ -117,6 +118,9 @@ def _history(value: object) -> bool:
 
 def _attached_files(frame: dict) -> bool:
     fields = {"session", "text", "history"}
+    if "pictureBytes" in frame:
+        return (_fields(frame, fields | {"pictureBytes"}) and
+                type(frame["pictureBytes"]) is int and 33 <= frame["pictureBytes"] <= 8 * 1024 * 1024)
     if _fields(frame, fields):
         return True
     if not _fields(frame, fields | {"attachments"}):
@@ -329,6 +333,21 @@ class AIService:
     def _start(self, source: BinaryIO, reply: Callable, frame: dict) -> None:
         identity = {"id": frame["id"], "session": frame["session"]}
         reply("accepted", **identity)
+        # Read the entire bounded Rust-generated PNG before starting the control reader.
+        # Never parse an arbitrary path or fetch a URL from a client frame.
+        picture = None
+        if "pictureBytes" in frame:
+            try:
+                picture = _read_exact(source, frame["pictureBytes"])
+            except (BadFrame, EOFError, OSError):
+                reply("failed", **identity, code="bad_input")
+                return
+            width, height = struct.unpack(">II", picture[16:24])
+            if (not picture.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                    or not picture.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+                    or not 0 < width * height <= 3840 * 2160 or max(width, height) > 8192):
+                reply("failed", **identity, code="bad_input")
+                return
         try:
             config, custom_prompt = self._configuration()
             provider = create_chat_provider(config.access_method)
@@ -346,6 +365,9 @@ class AIService:
             reply("failed", **identity, code="credential_missing")
             return
 
+        if picture and (not provider.capabilities.images or provider.image_support_error(config.model)):
+            reply("failed", **identity, code="unsupported_model")
+            return
         invalid_control = Event()
         cancelled = Event()
         execution = None
@@ -392,6 +414,10 @@ class AIService:
         system_prompt = custom_prompt if custom_prompt is not None else (SYSTEM_PROMPT if quiz else ASSISTANT_SYSTEM_PROMPT)
         context = [{"role": "system", "content": system_prompt},
                    *frame["history"], {"role": "user", "content": question}]
+        if picture:
+            url = "data:image/png;base64," + base64.b64encode(picture).decode("ascii")
+            context[-1]["content"] = [{"type": "text", "text": question},
+                                      {"type": "image_url", "image_url": {"url": url}}]
         context = apply_persona(context, config.persona, "quiz" if quiz else "assistant")
         execution = ProviderExecution(provider, ChatRequest(config, key, context))
         if cancelled.is_set():

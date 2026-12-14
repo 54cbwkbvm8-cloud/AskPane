@@ -6,7 +6,9 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
+#if !NET10_0_OR_GREATER
 using System.Web.Script.Serialization;
+#endif
 
 namespace NaiwaDesktop;
 
@@ -78,7 +80,11 @@ internal sealed class Assets : IDisposable
 			Dictionary<string, object> dictionary;
 			using (StreamReader streamReader = new StreamReader(zipArchive.GetEntry("metadata.json").Open()))
 			{
+#if NET10_0_OR_GREATER
+				dictionary = ArtMetadata.Read(streamReader.ReadToEnd());
+#else
 				dictionary = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(streamReader.ReadToEnd());
+#endif
 			}
 			Width = Convert.ToInt32(dictionary["width"]) / 2;
 			Height = Convert.ToInt32(dictionary["height"]) / 2;
@@ -148,7 +154,11 @@ internal sealed class Assets : IDisposable
 			Dictionary<string, object> dictionary;
 			using (StreamReader streamReader = new StreamReader(zipArchive.GetEntry("metadata.json").Open()))
 			{
+#if NET10_0_OR_GREATER
+				dictionary = ArtMetadata.Read(streamReader.ReadToEnd());
+#else
 				dictionary = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(streamReader.ReadToEnd());
+#endif
 			}
 			Bitmap blank = DecodeAny(Read(zipArchive, (string)dictionary["blank"]));
 			Bitmap l = DecodeAny(Read(zipArchive, (string)dictionary["left"]));
