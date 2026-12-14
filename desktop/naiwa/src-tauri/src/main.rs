@@ -6,6 +6,8 @@ mod attachments;
 #[cfg(windows)]
 mod avatar;
 #[cfg(windows)]
+mod browser;
+#[cfg(windows)]
 mod capture;
 #[cfg(windows)]
 mod capture_pixels;
@@ -147,6 +149,7 @@ fn exit_application(app: &tauri::AppHandle) {
         })
         .await;
         app.state::<pet::Pet>().stop().await;
+        app.state::<browser::Browser>().shutdown().await;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.destroy();
         }
@@ -165,6 +168,7 @@ fn main() {
         .manage(attachments::AttachmentStore::default())
         .manage(avatar::AvatarStore::default())
         .manage(voice::Voice::default())
+        .manage(browser::Browser::default())
         .manage(capture::Capture::default())
         .manage(window::Policies::default())
         .manage(hotkeys::Hotkeys::default())
@@ -187,6 +191,7 @@ fn main() {
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             voice::voice,
+            browser::official_browser,
             attachments::attachment_manage,
             window::window_policy,
             window::window_options,

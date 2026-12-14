@@ -1,4 +1,5 @@
 import { VoiceSettings } from '../components/voice'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { version } from '../../package.json'
@@ -252,6 +253,30 @@ function AiPreferences({ category, aiStatus, onSaved }: {
   </>
 }
 
+function ManualBrowser() {
+  const [waiting, setWaiting] = useState(false)
+  const [result, setResult] = useState('')
+  async function run(action: 'import' | 'open' | 'close') {
+    setWaiting(true)
+    try {
+      const state = await invoke<string>('official_browser', { action })
+      setResult(state === 'missing' ? '未安装或未通过校验。请导入匹配的官方网页组件 ZIP。'
+        : state === 'installed' ? '组件校验通过。' : state === 'started' ? '已请求打开独立浏览器。' : '已关闭独立浏览器。')
+    } catch (error) {
+      setResult(error === 'cancelled' ? '已取消。' : error === 'busy' ? '请先关闭独立浏览器。' : '组件操作失败，请检查版本及文件完整性。')
+    } finally { setWaiting(false) }
+  }
+  return <SettingsSection title="独立官网浏览器（可选）">
+    <SettingsRow title="手动浏览" description="非官方组件。独立保存登录状态及缓存，网站处理你输入的内容。不会同步 API 对话或自动操作网页。">
+      <Button disabled={!native || waiting} onClick={() => void run('open')}>打开</Button>
+      <Button disabled={!native || waiting} onClick={() => void run('close')}>关闭</Button>
+    </SettingsRow>
+    <SettingsRow title="本地组件" description={result || '仅接受固定清单和文件哈希均匹配的组件。'}>
+      <Button disabled={!native || waiting} onClick={() => void run('import')}>导入 ZIP</Button>
+    </SettingsRow>
+  </SettingsSection>
+}
+
 function modeLabel(mode?: AiStatus['mode']) {
   return mode === 'global_assistant' ? '助手模式' : '搜题模式'
 }
@@ -405,6 +430,7 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
       </SettingsSection>}
       {category === 'shortcuts' && <ShortcutSettings />}
       {(category === 'models' || category === 'modes') && <AiPreferences category={category} aiStatus={aiStatus} onSaved={onKeySaved} />}
+      {category === 'models' && <ManualBrowser />}
       {category === 'voice' && <VoiceSettings />}
       {category === 'pet' && <SettingsSection title="桌宠联动">
         <SettingsRow title="快捷对话" description="右键桌宠选择“打开对话”。仅快捷对话的回答会显示在桌面气泡中。" />

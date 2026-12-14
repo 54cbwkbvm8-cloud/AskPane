@@ -9,6 +9,7 @@ fn main() {
         "appearance_preferences",
         "profile_avatar",
         "voice",
+        "official_browser",
         "attachment_manage",
         "window_policy",
         "window_options",

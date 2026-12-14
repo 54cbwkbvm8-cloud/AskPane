@@ -29,6 +29,7 @@
     "allow-appearance-preferences",
     "allow-profile-avatar",
     "allow-voice",
+    "allow-official-browser",
     "allow-attachment-manage"
   ]
 }

@@ -36,6 +36,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["--manual-browser"]:
+        from ai_quiz_overlay.services.browser_service import main as browser_main
+        raise SystemExit(browser_main())
     if sys.argv[1:] == ["--voice"]:
         from ai_quiz_overlay.services.voice_service import main as voice_main
         raise SystemExit(voice_main())
