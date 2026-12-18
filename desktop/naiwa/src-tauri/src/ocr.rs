@@ -60,4 +60,23 @@ mod tests {
         let text = super::extract(&png).unwrap();
         assert_eq!(text.replace(' ', "").to_uppercase(), "HELLO");
     }
+
+    #[test]
+    fn synthetic_profile_bitmap() {
+        // GDI+ raster of "中文测试 OCR" at 42 px. Use the actual profile engine.
+        let language = super::OcrEngine::TryCreateFromUserProfileLanguages()
+            .unwrap()
+            .RecognizerLanguage()
+            .unwrap()
+            .LanguageTag()
+            .unwrap()
+            .to_string();
+        let text = super::extract(include_bytes!("fixtures/ocr-bilingual.png")).unwrap();
+        let compact = text.replace(' ', "").to_uppercase();
+        if language.starts_with("zh") {
+            assert_eq!(compact, "中文测试OCR");
+        } else {
+            assert!(compact.ends_with("OCR"));
+        }
+    }
 }

@@ -31,7 +31,7 @@ def rendered(hwnd, destination):
         return high - low > 70
 
 
-def settings_flow(owned, out, result):
+def settings_flow(owned, out, result, onboarding=False):
     # Invoke only controls from the owned window. Never retry a mutation.
     actions = result['actions'] = []
 
@@ -43,7 +43,18 @@ def settings_flow(owned, out, result):
         if frame:
             ui.wait_for(lambda: rendered(owned(), out / (frame + '.png')), 'No settings frame')
 
-    show('设置', '设置分类', 'appearance')
+    if onboarding:
+        ui.wait_for(lambda: ui.point('配置 AI 服务', owned(), exists=True), 'No first-use shortcut')
+        assert rendered(owned(), out / 'welcome.png')
+        show('配置 AI 服务', '保存 Key', 'models')
+        assert ui.point('DeepSeek API Key', owned(), exists=True)
+        show('通用', '登录时启动', 'general')
+        # Verify ownership detection, never enable or remove actual login entries.
+        ui.wait_for(lambda: ui.point('登录时启动', owned(), clickable=True), 'No editable installed login policy')
+        result['login_control_enabled'] = True
+        show('外观', '浅色', 'appearance')
+    else:
+        show('设置', '设置分类', 'appearance')
     show('语音', '检测设备与模型', 'voice')
     show('检测设备与模型', '模型缺失或校验失败', 'voice-result')
     show('工作模式', '人设强度', 'mode')
@@ -134,6 +145,68 @@ def persistence_flow(owned, local, out, result, restart):
     result.update(history_enabled=enabled(), theme_light=light())
 
 
+def pet_chat(owned, out, result, calls):
+    """Test only against the isolated bundle and synthetic loopback provider."""
+    root = ui.hwnd_pid(owned())
+    assert ui.point('设置', owned(), invoke=True)
+    ui.wait_for(lambda: ui.point('桌宠', owned(), exists=True), 'No navigation')
+    assert ui.point('桌宠', owned(), invoke=True)
+    ui.wait_for(lambda: ui.point('启动桌宠', owned(), exists=True), 'No pet controls')
+    assert ui.point('启动桌宠', owned(), invoke=True)
+    ui.wait_for(lambda: ui.point('切换显隐', owned(), clickable=True), 'No trusted pet')
+    pet = ui.wait_for(lambda: ui.find('NaiwaDesktop.Source.v1'), 'Missing pet window')
+    pid = ui.hwnd_pid(pet)
+    result['pet_pid'] = pid
+
+    def pet_owned():
+        assert ui.hwnd_pid(owned()) == root and ui.hwnd_pid(pet) == pid
+        assert any(p == pid and pp == root and exe == '奶蛙桌宠.exe'
+                   for p, pp, exe, _ in perf['tree_entries'](root))
+        return pet
+
+    def windows():
+        pet_owned()
+        found = []
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(hwnd, _):
+            if hwnd != pet and user.IsWindowVisible(hwnd) and ui.hwnd_pid(hwnd) == pid:
+                found.append(hwnd)
+            return True
+        assert user.EnumWindows(visit, 0)
+        return found
+
+    result['trusted_pet'] = True
+    prior = set(windows())
+    # No desktop pointer input. The verified WinForms HWND handles its own menu.
+    assert user.PostMessageW(pet_owned(), 0x204, 2, 0x00100010)
+    assert user.PostMessageW(pet_owned(), 0x205, 0, 0x00100010)
+    menu = ui.wait_for(lambda: next((h for h in windows() if h not in prior
+                                     and ui.point('打开对话', h, exists=True)), None), 'No pet menu')
+    assert menu in windows() and ui.point('打开对话', menu, invoke=True)
+    ui.wait_for(lambda: ui.point('快捷提问', owned(), value=''), 'No quick editor')
+    result['quick_editor'] = True
+    question = '合成验证：请回答一个问题'
+    assert ui.point('快捷提问', owned(), set_value=question)
+    assert rendered(owned(), out / 'quick-dialog.png')
+    assert not calls and ui.point('发送并显示气泡', owned(), invoke=True)
+    ui.wait_for(lambda: len(calls) == 1, 'No quick request')
+    assert calls[0]['stream'] and calls[0]['messages'][-1] == {'role':'user','content':question}
+    def bubble():
+        for h in windows():
+            if h in prior or h == menu:
+                continue
+            if user.GetWindowLongPtrW(h, -20) & 0x8080000 != 0x8080000:
+                continue
+            x,y,r,b = ui.rect(h)
+            if r-x > 60 and b-y > 30:
+                return [r-x,b-y]
+    result['bubble_window_px'] = ui.wait_for(bubble, 'No new layered pet window')
+    ui.wait_for(lambda: ui.point('正式 Provider 已接收网络回复。', owned(), exists=True)
+                and not ui.point('停止生成', owned(), exists=True), 'No matching quick response')
+    result['quick_answer'] = True
+    assert len(calls) == 1 and rendered(owned(), out / 'quick-answer.png')
+
+
 def loopback_chat(owned, out, result, calls):
     """Only for a separate frozen fixture. Never synthesize keystrokes or retry send."""
     def present(name):
@@ -142,7 +215,14 @@ def loopback_chat(owned, out, result, calls):
     ui.wait_for(lambda: present("AI 服务就绪"), "No fixture health response")
     questions = ["合成验证：请回答一个问题", "请结合上一条继续回答"]
     for index, text in enumerate(questions, 1):
-        assert ui.point("输入你的问题", owned(), set_value=text)
+        # UIA can see the editor before the new document is ready for input.
+        # Wait on read-only state. Never replay an ambiguous write or send.
+        ui.wait_for(lambda: ui.point("输入你的问题", owned(), value=""), "Editor not empty")
+        written = ui.point("输入你的问题", owned(), set_value=text)
+        if not written:
+            result["editor_value_visible_after_failed_set"] = bool(
+                ui.point("输入你的问题", owned(), value=text))
+        assert written
         ui.wait_for(lambda: ui.point("发送", owned(), clickable=True), "No enabled send")
         assert ui.point("发送", owned(), invoke=True)
         ui.wait_for(lambda: len(calls) == index, "No matching loopback call")
@@ -159,10 +239,12 @@ def loopback_chat(owned, out, result, calls):
     assert len(calls) == 2
 
 
-def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loopback=None):
+def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loopback=None, onboarding=False, restore_chat=False, quick=False):
     env = ui.profile_env(profile)
     if loopback:
         env["NAIWA_M2_FIXTURE_ORIGIN"] = loopback[0]
+        if roundtrip:
+            env["NAIWA_M4_FIXTURE"] = "1"
     local = Path(env['LOCALAPPDATA']) / 'NaiwaModern'
     local.mkdir(parents=True, exist_ok=True)
     (local / 'window-policy-v1.json').write_text(json.dumps(dict(
@@ -204,11 +286,21 @@ def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loo
                 result['foreground_owned'] = user.GetForegroundWindow() == owned()
                 result['sample'] = perf['idle_stats'](proc.pid, 5)
                 result['frame'] = ui.wait_for(lambda: rendered(owned(), out/'restored.png'), 'No restored content')
+                if restore_chat:
+                    ui.wait_for(lambda: ui.point("请结合上一条继续回答", owned(), exists=True),
+                                "The second question was not restored")
+                    assert ui.point("正式 Provider 已接收网络回复。", owned(), exists=True)
+                    assert rendered(owned(), out / "restored-chat.png")
+                    result["chat_restored"] = True
                 if loopback:
-                    loopback_chat(owned, out, result, loopback[1])
+                    if roundtrip:
+                        persistence_flow(owned, local, out, result, False)
+                        assert ui.point("当前对话", owned(), invoke=True)
+                        ui.wait_for(lambda: ui.point("输入你的问题", owned(), exists=True), "No editor")
+                    (pet_chat if quick else loopback_chat)(owned, out, result, loopback[1])
                 if settings:
-                    settings_flow(owned, out, result)
-                if roundtrip:
+                    settings_flow(owned, out, result, onboarding)
+                if roundtrip and not loopback:
                     persistence_flow(owned, local, out, result, restart)
             finally:
                 trace.mark_exit()
@@ -228,8 +320,11 @@ if __name__ == '__main__':
     for name in ('target', 'output', 'isolated'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--settings', action='store_true')
+    parser.add_argument('--onboarding', action='store_true')
     parser.add_argument('--roundtrip', action='store_true')
     args = parser.parse_args()
+    if args.onboarding:
+        args.settings = True
     if args.settings and args.roundtrip:
         parser.error('Choose one flow')
     target, output, isolated = args.target, args.output, args.isolated
@@ -237,7 +332,7 @@ if __name__ == '__main__':
     isolated.mkdir(exist_ok=False)
     evidence = {'classification':'UNVERIFIED'}
     try:
-        run(target, output, isolated, evidence, args.settings, args.roundtrip)
+        run(target, output, isolated, evidence, args.settings, args.roundtrip, onboarding=args.onboarding)
         if args.roundtrip:
             evidence['restart'] = {'classification': 'UNVERIFIED'}
             try:
