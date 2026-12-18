@@ -8,7 +8,7 @@ it('authorizes only the app window and its explicitly listed operations', () => 
   expect(capabilities.windows).toEqual(['main'])
   expect([...capabilities.permissions].sort()).toEqual([
     'allow-appearance-preferences', 'allow-profile-avatar', 'allow-voice', 'allow-official-browser', 'allow-attachment-manage', 'allow-chat-history', 'allow-ai-settings', 'allow-ai-cancel', 'allow-ai-save-key', 'allow-ai-start', 'allow-ai-status', 'allow-pet-demo', 'allow-window-options',
-    'allow-window-policy', 'allow-window-opacity', 'allow-shortcut-bindings',
+    'allow-login-start', 'allow-window-policy', 'allow-window-opacity', 'allow-shortcut-bindings',
     'allow-screenshot-control', 'allow-screenshot-pixels', 'core:event:allow-listen', 'core:event:allow-unlisten', 'core:window:allow-close', 'core:window:allow-is-maximized',
     'core:window:allow-minimize', 'core:window:allow-start-dragging',
     'core:window:allow-start-resize-dragging', 'core:window:allow-toggle-maximize',

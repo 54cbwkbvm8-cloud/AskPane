@@ -29,6 +29,8 @@ mod pet_payload;
 #[cfg(windows)]
 mod screen_win32;
 mod sidecar;
+#[cfg(windows)]
+mod startup;
 mod ui_preferences;
 #[cfg(windows)]
 mod voice;
@@ -193,6 +195,7 @@ fn main() {
             voice::voice,
             browser::official_browser,
             attachments::attachment_manage,
+            startup::login_start,
             window::window_policy,
             window::window_options,
             window::window_opacity,

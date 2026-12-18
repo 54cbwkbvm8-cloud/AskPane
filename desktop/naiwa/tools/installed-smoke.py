@@ -134,8 +134,35 @@ def persistence_flow(owned, local, out, result, restart):
     result.update(history_enabled=enabled(), theme_light=light())
 
 
-def run(exe, out, profile, result, settings, roundtrip=False, restart=False):
+def loopback_chat(owned, out, result, calls):
+    """Only for a separate frozen fixture. Never synthesize keystrokes or retry send."""
+    def present(name):
+        return ui.point(name, owned(), exists=True)
+
+    ui.wait_for(lambda: present("AI 服务就绪"), "No fixture health response")
+    questions = ["合成验证：请回答一个问题", "请结合上一条继续回答"]
+    for index, text in enumerate(questions, 1):
+        assert ui.point("输入你的问题", owned(), set_value=text)
+        ui.wait_for(lambda: ui.point("发送", owned(), clickable=True), "No enabled send")
+        assert ui.point("发送", owned(), invoke=True)
+        ui.wait_for(lambda: len(calls) == index, "No matching loopback call")
+        messages = calls[-1]["messages"]
+        assert calls[-1]["stream"] and messages[-1] == {"role": "user", "content": text}
+        if index == 2:
+            assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+            assert messages[1]["content"] == questions[0]
+            assert "正式 Provider 已接收网络回复。" in messages[2]["content"]
+        ui.wait_for(lambda: present("正式 Provider 已接收网络回复。") and
+                    not present("停止生成"), "Incomplete response")
+        result["loopback_rounds"] = index
+        assert rendered(owned(), out / f"loopback-{index}.png")
+    assert len(calls) == 2
+
+
+def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loopback=None):
     env = ui.profile_env(profile)
+    if loopback:
+        env["NAIWA_M2_FIXTURE_ORIGIN"] = loopback[0]
     local = Path(env['LOCALAPPDATA']) / 'NaiwaModern'
     local.mkdir(parents=True, exist_ok=True)
     (local / 'window-policy-v1.json').write_text(json.dumps(dict(
@@ -177,6 +204,8 @@ def run(exe, out, profile, result, settings, roundtrip=False, restart=False):
                 result['foreground_owned'] = user.GetForegroundWindow() == owned()
                 result['sample'] = perf['idle_stats'](proc.pid, 5)
                 result['frame'] = ui.wait_for(lambda: rendered(owned(), out/'restored.png'), 'No restored content')
+                if loopback:
+                    loopback_chat(owned, out, result, loopback[1])
                 if settings:
                     settings_flow(owned, out, result)
                 if roundtrip:

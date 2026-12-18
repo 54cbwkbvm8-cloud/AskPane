@@ -7,6 +7,7 @@
       "allowDowngrades": false,
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": false },
       "nsis": {
+        "installerHooks": "./installer-hooks.nsh",
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false,

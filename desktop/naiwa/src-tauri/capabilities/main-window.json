@@ -15,6 +15,7 @@
     "allow-ai-cancel",
     "allow-ai-status",
     "allow-ai-save-key",
+    "allow-login-start",
     "allow-window-policy",
     "allow-window-options",
     "allow-window-opacity",

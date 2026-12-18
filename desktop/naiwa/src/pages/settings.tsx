@@ -21,7 +21,7 @@ type SettingsProps = {
   setReduced: (reduced: boolean) => void
   dark: boolean
   aiStatus: AiStatus | null
-  onKeySaved: () => void
+  onKeySaved: (credential: AiStatus['credential']) => void
   historyEnabled: boolean
   restoreLast: boolean
   onHistory: (enabled: boolean, restoreLast: boolean) => Promise<boolean>
@@ -70,7 +70,7 @@ function draftFor(settings: AiSettings): AiDraft {
 }
 
 function AiPreferences({ category, aiStatus, onSaved }: {
-  category: 'models' | 'modes'; aiStatus: AiStatus | null; onSaved: () => void
+  category: 'models' | 'modes'; aiStatus: AiStatus | null; onSaved: (credential: AiStatus['credential']) => void
 }) {
   const [settings, setSettings] = useState<AiSettings | null>(null)
   const [draft, setDraft] = useState<AiDraft | null>(null)
@@ -107,7 +107,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
     setSettings(next)
     setDraft(draftFor(next))
     setNotice(message)
-    onSaved()
+    onSaved(next.credential)
   }
 
   if (!native) return <SettingsSection title={models ? 'AI 服务' : '工作模式'}>
@@ -167,7 +167,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
       await saveAiKey(key)
       setSettings(previous => previous && { ...previous, credential: 'configured' })
       setNotice('API Key 已加密保存。')
-      onSaved()
+      onSaved('configured')
     })
   }
 
@@ -234,7 +234,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
               await configureAi({ kind: 'delete_key' })
               setSettings(previous => previous && { ...previous, credential: 'missing' })
               setNotice('已删除本机保存的 API Key。')
-              onSaved()
+              onSaved('missing')
             })} />
         </SettingsRow>
       </form>
@@ -327,6 +327,43 @@ function HistoryPreferences({ historyEnabled, restoreLast, onHistory, onDeleteSa
   </>
 }
 
+type LoginState = 'enabled' | 'disabled' | 'other' | 'not_installed'
+
+function LoginPreference() {
+  const [state, setState] = useState<LoginState | null>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    void invoke<LoginState>('login_start', { enabled: null }).then(value => {
+      if (alive) setState(value)
+    }).catch(() => { if (alive) setError('无法读取登录启动项。') })
+    return () => { alive = false }
+  }, [])
+  async function change(enabled: boolean) {
+    setPending(true)
+    setError('')
+    try {
+      const next = await invoke<LoginState>('login_start', { enabled })
+      setState(next)
+      if (next !== (enabled ? 'enabled' : 'disabled')) setError('启动项未更改。')
+    } catch (cause) {
+      if (cause !== 'cancelled') {
+        setError('无法确认启动项，请重新打开通用设置。')
+        setState(null)
+      }
+    } finally { setPending(false) }
+  }
+  const description = state === 'other' ? '检测到其他版本的启动项，已保留原设置。'
+    : state === 'not_installed' ? '仅安装版可配置登录启动。'
+    : state === 'enabled' ? '已登记当前账户的启动项，实际启动由 Windows 控制。'
+    : '登录 Windows 时打开主助手，需在系统对话框中确认。'
+  return <SettingsRow id="login-start" title="登录时启动" description={error || description}>
+    <Switch aria-labelledby="login-start" disabled={pending || (state !== 'enabled' && state !== 'disabled')}
+      checked={state === 'enabled'} onCheckedChange={enabled => void change(enabled)} />
+  </SettingsRow>
+}
+
 export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus, onKeySaved, historyEnabled, restoreLast, onHistory, onDeleteSavedHistory,
   emphasis, setEmphasis, fontScale, setFontScale, userAvatar, onAvatarChange, startCategory }: SettingsProps) {
   const [category, setCategory] = useState(startCategory ?? 'appearance')
@@ -414,6 +451,7 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
         </SettingsRow>
       </SettingsSection>}
       {category === 'general' && <SettingsSection title="Windows 窗口">
+        {native && <LoginPreference />}
         {windowRows.map(([key, name, description]) =>
           <SettingsRow key={key} id={`label-${key}`} title={name} description={description}>
             <Switch aria-labelledby={`label-${key}`} disabled={!native} checked={options[key]} onCheckedChange={enabled => void toggle(key, enabled)} />

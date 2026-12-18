@@ -57,6 +57,7 @@ export function App() {
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
+  const statusRevision = useRef<symbol | null>(null)
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
   const [serviceLabel, setServiceLabel] = useState('正在检查 AI 服务…')
   const chat = useChat(demoConversation, aiStatus, setServiceLabel)
@@ -176,16 +177,24 @@ export function App() {
     return () => { cancelAnimationFrame(frame); observer.disconnect() }
   }, [page])
 
-  useEffect(() => {
-    if (!native) return
-    let mounted = true
+  const refreshService = useCallback(() => {
+    const revision = Symbol()
+    statusRevision.current = revision
     void getAiStatus().then(status => {
-      if (!mounted) return
+      if (revision !== statusRevision.current) return
       setAiStatus(status)
       setServiceLabel(status.credential === 'missing' ? 'AI 服务就绪 · 待配置 API Key' : 'AI 服务就绪')
-    }).catch(error => { if (mounted) setServiceLabel(safeMessage(error)) })
-    return () => { mounted = false }
+    }).catch(error => {
+      if (revision !== statusRevision.current) return
+      setAiStatus(null)
+      setServiceLabel(safeMessage(error))
+    })
   }, [])
+  useEffect(() => {
+    if (!native) return
+    refreshService()
+    return () => { statusRevision.current = null }
+  }, [refreshService])
 
   const petEvent = useEffectEvent((action: string) => {
     if (action === 'stop') { chat.stop(); return }
@@ -214,7 +223,7 @@ export function App() {
   }, [mode])
 
   const selectMode = useEffectEvent(async (action: ShortcutAction | 'settings') => {
-    if (action === 'settings') { navigate('settings'); return }
+    if (action === 'settings') { setSettingsStart('appearance'); navigate('settings'); return }
     if (action === 'region' || action === 'screen') {
       navigate('chat')
       setCaptureDisplay(null)
@@ -231,7 +240,7 @@ export function App() {
         const { schema_version, model, timeout_seconds, system_prompt, persona } = current
         await configureAi({ kind: 'update', settings: { schema_version, model, mode, timeout_seconds, system_prompt, persona } })
       }
-      setAiStatus(await getAiStatus())
+      refreshService()
     } catch (error) {
       setNotice(safeMessage(error))
     }
@@ -385,7 +394,7 @@ export function App() {
   const activeId = chat.activeSession?.id
   const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={modeLabel} query={chat.query} onQuery={chat.setQuery}
     activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating} onChat={() => navigate('chat')}
-    onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => navigate('settings')} onGallery={() => navigate('gallery')}
+    onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => { setSettingsStart('appearance'); navigate('settings') }} onGallery={() => navigate('gallery')}
     onRename={item => { setActionText(null); setChatAction({ kind: 'rename', id: item.id, title: item.title }) }}
     onRemove={item => setChatAction({ kind: 'delete', id: item.id, title: item.title })}
     onClear={() => setChatAction({ kind: 'clear_history' })} />
@@ -434,7 +443,17 @@ export function App() {
                     <div className="column message-list" data-empty={!messages.length}>
                       {messages.length > 0 ? messages.map(message => <ChatMessage key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
                           onEdit={busy ? undefined : editMessage} onRegenerate={busy ? undefined : regenerate} onRemove={busy ? undefined : removeMessage} />)
-                        : <EmptyState title="今天想聊什么？"><div className="welcome-prompts">
+                        : native && aiStatus?.credential === 'missing'
+                          ? <EmptyState title="欢迎使用超级奶蛙助手">
+                            <div className="welcome-setup">
+                              <p>在线问答需要 DeepSeek API Key。发送问题或测试连接时，服务商可能收费。</p>
+                              <Button variant="primary" onClick={() => { setSettingsStart('models'); navigate('settings') }}>
+                                配置 AI 服务<Icon name="chevron" />
+                              </Button>
+                              <small>截图提取文字和离线转写无需 API Key。</small>
+                            </div>
+                          </EmptyState>
+                          : <EmptyState title="今天想聊什么？"><div className="welcome-prompts">
                           {welcomePrompts.map(prompt => <Button key={prompt} onClick={() => { setDraft(prompt); editor.current?.focus() }}>{prompt}<Icon name="chevron" /></Button>)}
                         </div></EmptyState>}
                     </div>
@@ -476,9 +495,10 @@ export function App() {
                   if (cleared && chat.historyEnabled) discardDraft()
                   return cleared
                 }}
-                onKeySaved={() => {
-                  setServiceLabel('AI 服务就绪')
-                  void getAiStatus().then(setAiStatus).catch(error => setNotice(safeMessage(error)))
+                onKeySaved={credential => {
+                  setAiStatus(previous => previous && { ...previous, credential })
+                  setServiceLabel(credential === 'missing' ? 'AI 服务就绪 · 待配置 API Key' : '正在检查 AI 服务…')
+                  refreshService()
                 }} />}
               {page === 'gallery' && Gallery && <Suspense fallback={<p className="muted">正在打开基础组件…</p>}><div className="gallery"><Gallery /></div></Suspense>}
             </motion.section>

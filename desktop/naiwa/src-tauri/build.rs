@@ -11,6 +11,7 @@ fn main() {
         "voice",
         "official_browser",
         "attachment_manage",
+        "login_start",
         "window_policy",
         "window_options",
         "window_opacity",
