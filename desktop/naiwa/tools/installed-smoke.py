@@ -1,0 +1,221 @@
+"""Verify only the just-installed candidate. Never type or click into a shared desktop."""
+import base64
+import ctypes
+import json
+from pathlib import Path
+import runpy
+import sqlite3
+from contextlib import closing
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+
+from guest_windows import inspect_desktop
+
+perf = runpy.run_path(str(Path(__file__).with_name('native-perf.py')))
+ui = perf['smoke']
+user = ui.user
+user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+user.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
+
+
+def rendered(hwnd, destination):
+    # Ignore startup surfaces with only a shadow and a solid WebView background.
+    if not ui.screenshot(hwnd, destination):
+        return False
+    with ui.Image.open(destination) as image:
+        width, height = image.size
+        body = image.crop((width//3, height//4, width*5//6, height*3//4))
+        low, high = body.convert('L').getextrema()
+        return high - low > 70
+
+
+def settings_flow(owned, out, result):
+    # Invoke only controls from the owned window. Never retry a mutation.
+    actions = result['actions'] = []
+
+    def show(label, expected, frame):
+        if not ui.point(label, owned(), invoke=True):
+            raise AssertionError('Control not found: ' + label)
+        actions.append(label)
+        ui.wait_for(lambda: ui.point(expected, owned(), exists=True), 'Missing ' + expected)
+        if frame:
+            ui.wait_for(lambda: rendered(owned(), out / (frame + '.png')), 'No settings frame')
+
+    show('设置', '设置分类', 'appearance')
+    show('语音', '检测设备与模型', 'voice')
+    show('检测设备与模型', '模型缺失或校验失败', 'voice-result')
+    show('工作模式', '人设强度', 'mode')
+    show('桌宠', '启动桌宠', None)
+    show('启动桌宠', '停止桌宠', None)
+    ui.wait_for(lambda: ui.point('切换显隐', owned(), clickable=True), 'Pet not trusted')
+    result['trusted_pet'] = True
+    ui.wait_for(lambda: rendered(owned(), out / 'pet.png'), 'No trusted pet frame')
+
+
+def expand_history_trigger(hwnd):
+    # Radix marks the trigger as a popup. WebView2 can expose ExpandCollapse
+    # rather than Invoke. Only the owned, enabled history trigger may be expanded.
+    script = r"""
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]__HANDLE__)
+if ($root.Current.ProcessId -ne __OWNER__) {exit 2}
+$c=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'启用会话保存')
+$nodes=$root.FindAll([Windows.Automation.TreeScope]::Descendants,$c)
+if ($nodes.Count -ne 1) {exit 3}
+$node=$nodes[0]
+if (!$node.Current.IsEnabled -or $node.Current.IsOffscreen) {exit 4}
+$p=$null
+if ($node.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) {
+  if ($p.Current.ExpandCollapseState -ne 'Collapsed') {exit 5}
+  $p.Expand()
+  'expanded'
+} else {
+  'no_expand'
+}
+""".replace('__HANDLE__', str(hwnd)).replace('__OWNER__', str(ui.hwnd_pid(hwnd)))
+    response = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                               base64.b64encode(script.encode('utf-16-le')).decode()],
+                              capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+    if response.returncode:
+        raise AssertionError('History trigger state unavailable')
+    return response.stdout.strip() == b'expanded'
+
+
+def persistence_flow(owned, local, out, result, restart):
+    def invoke(label):
+        try:
+            ui.wait_for(lambda: ui.point(label, owned(), exists=True), 'Missing ' + label)
+            if not ui.point(label, owned(), invoke=True):
+                raise AssertionError(label)
+        except (AssertionError, RuntimeError):
+            ui.screenshot(owned(), out / 'control-failure.png')
+            raise
+        result.setdefault('actions', []).append(label)
+
+    def enabled():
+        path = local / 'history-v1.sqlite3'
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+            return db.execute('SELECT enabled FROM workspace WHERE row_id=1').fetchone()[0]
+
+    def light():
+        return json.loads((local / 'appearance-v1.json').read_text(encoding='utf-8'))['theme'] == 'light'
+
+    assert enabled() == int(restart)
+    if restart:
+        assert light()
+        ui.wait_for(lambda: rendered(owned(), out / 'resumed.png'), 'No content after restart')
+    invoke('设置')
+    ui.wait_for(lambda: ui.point('设置分类', owned(), exists=True), 'No settings')
+    if not restart:
+        if not ui.point('浅色', owned(), select=True):
+            raise AssertionError('Light theme not selectable')
+        ui.wait_for(light, 'Theme not saved')
+        invoke('工作模式')
+        ui.wait_for(lambda: ui.point('人设强度', owned(), exists=True), 'No persona')
+        ui.wait_for(lambda: rendered(owned(), out / 'persona.png'), 'No persona frame')
+    invoke('隐私与安全')
+    ui.wait_for(lambda: ui.point('清除本机历史', owned(), exists=True), 'No privacy page')
+    ui.wait_for(lambda: rendered(owned(), out / ('privacy-resumed.png' if restart else 'privacy.png')),
+                'No privacy frame')
+    if not restart:
+        if expand_history_trigger(owned()):
+            result['trigger'] = 'ExpandCollapse'
+        else:
+            hit = ui.point('启用会话保存', owned(), clickable=True)
+            if not hit:
+                raise AssertionError('Cannot verify history button')
+            ui.click_owned_control(owned(), hit)
+            result['trigger'] = 'UIA hit-tested pointer'
+        invoke('确认启用')
+        ui.wait_for(enabled, 'History opt-in not saved')
+    ui.wait_for(lambda: ui.point('关闭会话保存', owned(), exists=True), 'History not enabled')
+    result.update(history_enabled=enabled(), theme_light=light())
+
+
+def run(exe, out, profile, result, settings, roundtrip=False, restart=False):
+    env = ui.profile_env(profile)
+    local = Path(env['LOCALAPPDATA']) / 'NaiwaModern'
+    local.mkdir(parents=True, exist_ok=True)
+    (local / 'window-policy-v1.json').write_text(json.dumps(dict(
+        version=1, topmost=True, passive=False, close_to_tray=False, restore_position=True, opacity=100)))
+    (local / 'shortcuts-v1.json').write_text(json.dumps(dict(version=1, bindings={'visibility':'Ctrl+Alt+F10'})))
+    with ui.exclusive_native_desktop():
+        facts, blockers = inspect_desktop()
+        result['preflight'] = {k: facts.get(k) for k in ('guest_cpu_percent', 'free_memory_mib')}
+        if blockers or ui.find() or ui.find('NaiwaDesktop.Source.v1') or ui.shortcut_unavailable():
+            result.update(classification='ENVIRONMENT_BLOCKED', blockers=blockers)
+            raise RuntimeError('Session unavailable')
+        start = time.monotonic()
+        proc = subprocess.Popen([exe], cwd=exe.parent, env=env)
+        with perf['ProcessTrace'](proc.pid) as trace:
+            try:
+                hwnd = ui.wait_for(lambda: ui.find(pid=proc.pid), 'No owned HWND', 35)
+                def owned():
+                    if proc.poll() is not None or ui.find(pid=proc.pid) != hwnd:
+                        raise RuntimeError('Window changed')
+                    return hwnd
+                result['hwnd_s'] = round(time.monotonic() - start, 3)
+                try:
+                    ui.wait_for(lambda: user.IsWindowVisible(owned()), 'Not visible')
+                except AssertionError:
+                    # Preserve the 20 s failure, then observe delayed startup before requesting exit.
+                    result['late_visibility'] = True
+                    ui.wait_for(lambda: user.IsWindowVisible(owned()), 'Still not visible', 20)
+                result.update(visible_s=round(time.monotonic()-start, 3), dpi=user.GetDpiForWindow(hwnd))
+                assert user.GetWindowLongPtrW(owned(), -20) & ui.TOPMOST
+                ui.wait_for(ui.shortcut_unavailable, 'No shortcut')
+                result.update(hotkey=True)
+                ui.wait_for(lambda: rendered(owned(), out/'window.png'), 'No safe frame')
+                result.update(frame_s=round(time.monotonic()-start, 3))
+                user.ShowWindowAsync(owned(), 6)
+                ui.wait_for(lambda: user.IsIconic(owned()), 'No minimize')
+                user.ShowWindowAsync(owned(), 9)
+                ui.wait_for(lambda: not user.IsIconic(owned()) and user.IsWindowVisible(owned()), 'No restore')
+                result['restore'] = True
+                result['foreground_owned'] = user.GetForegroundWindow() == owned()
+                result['sample'] = perf['idle_stats'](proc.pid, 5)
+                result['frame'] = ui.wait_for(lambda: rendered(owned(), out/'restored.png'), 'No restored content')
+                if settings:
+                    settings_flow(owned, out, result)
+                if roundtrip:
+                    persistence_flow(owned, local, out, result, restart)
+            finally:
+                trace.mark_exit()
+                if proc.poll() is None and (target := ui.find(pid=proc.pid)):
+                    user.PostMessageW(target, 0x10, 0, 0)
+                result['trace'] = trace.finish()
+                result.update(exit=proc.poll(), released=not ui.shortcut_unavailable())
+            assert result['exit'] == 0 and result['released']
+            assert not result['trace']['sampling_errors']
+            assert all(row['state'] == 'exited' for row in result['trace']['observed'])
+            result['classification'] = 'UNVERIFIED' if result.get('late_visibility') else 'PASS'
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('target', 'output', 'isolated'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('--settings', action='store_true')
+    parser.add_argument('--roundtrip', action='store_true')
+    args = parser.parse_args()
+    if args.settings and args.roundtrip:
+        parser.error('Choose one flow')
+    target, output, isolated = args.target, args.output, args.isolated
+    output.mkdir(exist_ok=False)
+    isolated.mkdir(exist_ok=False)
+    evidence = {'classification':'UNVERIFIED'}
+    try:
+        run(target, output, isolated, evidence, args.settings, args.roundtrip)
+        if args.roundtrip:
+            evidence['restart'] = {'classification': 'UNVERIFIED'}
+            try:
+                run(target, output, isolated, evidence['restart'], False, True, True)
+            finally:
+                if evidence['restart']['classification'] != 'PASS':
+                    evidence['classification'] = 'UNVERIFIED'
+    finally:
+        (output/'result.json').write_text(json.dumps(evidence, indent=2))
+        print(evidence['classification'])
