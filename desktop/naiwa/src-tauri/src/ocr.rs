@@ -14,6 +14,47 @@ pub fn extract(data: &[u8]) -> Result<String, Error> {
     if image.width().max(image.height()) > max {
         return Err(Error::CaptureLimit);
     }
+    let engine =
+        OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| Error::MissingComponent)?;
+    let first = recognize(&image, &engine)?;
+    // A digit between two digits may look like a letter at the original scale.
+    // Retry only ambiguous, bounded images. Never substitute characters by hand.
+    if ambiguous_numbers(&first) > 0
+        && image.width().min(image.height()) >= 80
+        && image.width() * image.height() <= 2_000_000
+    {
+        let smaller = image::imageops::resize(
+            &image,
+            image.width() * 3 / 4,
+            image.height() * 3 / 4,
+            image::imageops::FilterType::Triangle,
+        );
+        if let Ok(second) = recognize(&smaller, &engine) {
+            let length = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+            if length(&first) == length(&second)
+                && ambiguous_numbers(&second) < ambiguous_numbers(&first)
+                && second.bytes().filter(u8::is_ascii_digit).count()
+                    > first.bytes().filter(u8::is_ascii_digit).count()
+            {
+                return Ok(second);
+            }
+        }
+    }
+    Ok(first)
+}
+
+fn ambiguous_numbers(text: &str) -> usize {
+    text.as_bytes()
+        .windows(3)
+        .filter(|s| {
+            s[0].is_ascii_digit()
+                && matches!(s[1], b'O' | b'S' | b'I' | b'l' | b's' | b'o')
+                && s[2].is_ascii_digit()
+        })
+        .count()
+}
+
+fn recognize(image: &image::GrayImage, engine: &OcrEngine) -> Result<String, Error> {
     let writer = DataWriter::new().map_err(|_| Error::MissingComponent)?;
     writer.WriteBytes(image.as_raw()).map_err(|_| Error::Io)?;
     let buffer = writer.DetachBuffer().map_err(|_| Error::Io)?;
@@ -24,13 +65,23 @@ pub fn extract(data: &[u8]) -> Result<String, Error> {
         image.height() as i32,
     )
     .map_err(|_| Error::Io)?;
-    let engine =
-        OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| Error::MissingComponent)?;
     let result = engine
         .RecognizeAsync(&bitmap)
         .and_then(|op| op.join())
         .map_err(|_| Error::Io)?;
-    let text = result.Text().map_err(|_| Error::Io)?.to_string();
+    // OcrResult.Text joins lines, which loses important layout for code and exercises.
+    let lines = result.Lines().map_err(|_| Error::Io)?;
+    let mut text = String::new();
+    for index in 0..lines.Size().map_err(|_| Error::Io)? {
+        let line = lines
+            .GetAt(index)
+            .and_then(|line| line.Text())
+            .map_err(|_| Error::Io)?;
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&line.to_string());
+    }
     if text.len() > 64 * 1024 {
         return Err(Error::CaptureLimit);
     }
@@ -59,6 +110,17 @@ mod tests {
         let png = crate::capture_pixels::encode(&image).unwrap();
         let text = super::extract(&png).unwrap();
         assert_eq!(text.replace(' ', "").to_uppercase(), "HELLO");
+    }
+
+    #[test]
+    fn multiline_exercise() {
+        let text = super::extract(include_bytes!("fixtures/ocr-lines.png")).unwrap();
+        let normalized = text.replace(' ', "").to_lowercase();
+        assert!(normalized.lines().count() >= 3, "{normalized}");
+        assert!(
+            normalized.contains("123") && normalized.contains("456") && normalized.contains("789"),
+            "{normalized}"
+        );
     }
 
     #[test]

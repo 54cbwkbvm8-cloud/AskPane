@@ -88,15 +88,23 @@ async fn ai_status(service: State<'_, AiService>) -> Result<Status, Error> {
 }
 
 #[tauri::command]
-async fn ai_save_key(service: State<'_, AiService>, key: String) -> Result<(), Error> {
-    service.save_key(key).await
+async fn ai_save_key(
+    service: State<'_, AiService>,
+    key: String,
+    target: Option<String>,
+) -> Result<(), Error> {
+    service.save_key(key, target).await
 }
 
 #[tauri::command]
 async fn ai_settings(
+    window: tauri::WebviewWindow,
     service: State<'_, AiService>,
     action: SettingsAction,
 ) -> Result<Option<SettingsData>, SettingsError> {
+    if let Some(origin) = action.target() {
+        ai_sidecar::confirm_target(&window, origin).await?;
+    }
     service.settings(action).await
 }
 

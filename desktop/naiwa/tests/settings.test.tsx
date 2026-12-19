@@ -20,6 +20,11 @@ const ai: AiSettings = {
 }
 
 function setup(historyEnabled = false) {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
   const onHistory = vi.fn().mockResolvedValue(true)
   const onDeleteSavedHistory = vi.fn().mockResolvedValue(true)
   const onKeySaved = vi.fn()
@@ -33,6 +38,7 @@ function setup(historyEnabled = false) {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 
@@ -159,4 +165,24 @@ it('keeps another login registration untouched', async () => {
   expect(control.disabled).toBe(true)
   fireEvent.click(control)
   expect(invoke).toHaveBeenCalledOnce()
+})
+
+it('discards unsaved credentials before changing destinations and disables testing until saved', async () => {
+  const configure = vi.mocked(configureAi)
+  configure.mockResolvedValue(ai)
+  setup()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 模型' }))
+  const address = await screen.findByRole('textbox', { name: 'API 地址' })
+  fireEvent.change(screen.getByLabelText('DeepSeek API Key'), { target: { value: 'discard-me' } })
+  fireEvent.change(address, { target: { value: 'https://compatible.example.org/v1' } })
+  const field = screen.getByLabelText<HTMLInputElement>('DeepSeek API Key')
+  expect(field.value).toBe('')
+  expect(field.disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '测试连接' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '删除 Key' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('switch', { name: '深度思考' }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '保存 AI 设置' }))
+  await waitFor(() => expect(configure).toHaveBeenCalledWith({ kind: 'update',
+    settings: expect.objectContaining({ compatible_origin: 'https://compatible.example.org/v1' }) }))
+  expect(saveAiKey).not.toHaveBeenCalled()
 })

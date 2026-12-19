@@ -41,7 +41,7 @@ const aiOrigin = 'https://api.deepseek.com'
 const categories: { id: string; label: string; icon: IconName; description: string }[] = [
   { id: 'general', label: '通用', icon: 'settings', description: '调整应用窗口的显示方式。' },
   { id: 'appearance', label: '外观', icon: 'sun', description: '选择配色与页面动效。' },
-  { id: 'models', label: 'AI 模型', icon: 'model', description: '设置 DeepSeek 模型、超时与凭据。' },
+  { id: 'models', label: 'AI 模型', icon: 'model', description: '设置服务地址、模型、超时与凭据。' },
   { id: 'modes', label: '工作模式', icon: 'chat', description: '选择回答方式与系统提示词。' },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', description: '从 Windows 桌面快速唤出助手。' },
   { id: 'voice', label: '语音', icon: 'mic', description: '语音输入与本地识别。' },
@@ -58,7 +58,7 @@ const windowRows = [
   ['restore_position', '记住窗口位置和大小', '下次启动时还原到可用显示器范围内。'],
 ] as const
 
-type AiDraft = Pick<AiSettingsInput, 'model' | 'mode'> & { timeout: string; prompt: string; persona?: Persona }
+type AiDraft = Pick<AiSettingsInput, 'model' | 'mode'> & { timeout: string; prompt: string; persona?: Persona; address: string; thinking: boolean }
 
 function requireSettings(result: AiSettings | null) {
   if (!result) throw 'config_error'
@@ -66,7 +66,7 @@ function requireSettings(result: AiSettings | null) {
 }
 
 function draftFor(settings: AiSettings): AiDraft {
-  return { model: settings.model, mode: settings.mode, timeout: String(settings.timeout_seconds), prompt: settings.system_prompt ?? '', persona: settings.persona }
+  return { address: settings.compatible_origin ?? aiOrigin, thinking: !!settings.thinking, model: settings.model, mode: settings.mode, timeout: String(settings.timeout_seconds), prompt: settings.system_prompt ?? '', persona: settings.persona }
 }
 
 function AiPreferences({ category, aiStatus, onSaved }: {
@@ -123,9 +123,14 @@ function AiPreferences({ category, aiStatus, onSaved }: {
 
   const saved = settings
   const current = draft
-  const unsupported = saved.source === 'legacy_invalid'
+  const endpoint = current.address.trim().replace(/\/$/, '').toLowerCase()
+  const custom = endpoint !== aiOrigin
+  const canThink = !custom && ['deepseek-flash', 'deepseek-v4-pro'].includes(current.model)
+  const changedTarget = endpoint !== saved.origin
+  const label = saved.compatible_origin ? '兼容服务' : 'DeepSeek'
+  const unsupported = changedTarget || saved.source === 'legacy_invalid'
   const credentialConfigured = saved.credential === 'configured'
-  const settingSummary = unsupported ? '旧配置无法安全读取。请保存此处的设置或恢复默认后再连接。'
+  const settingSummary = changedTarget ? '先保存服务地址，再单独配置该地址的 Key。已有凭据不会转移。' : unsupported ? '旧配置无法安全读取。请保存此处的设置或恢复默认后再连接。'
     : saved.source === 'legacy' ? '当前值来自旧版。保存后将使用新版设置文件。' : '更改将在之后的请求中生效。'
 
   const persona: Persona = current.persona ?? { strength: 'light', style: 'classmate', prompt: '' }
@@ -150,7 +155,12 @@ function AiPreferences({ category, aiStatus, onSaved }: {
       setNotice('系统提示词最多 4,096 个 UTF-8 字节，只允许换行和制表等常用空白字符。')
       return
     }
-    const next: AiSettingsInput = { schema_version: 1, model: current.model, mode: current.mode,
+    if (custom && !/^https:\/\/(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,63}(?:\/v1)?$/.test(endpoint)) {
+      setNotice('仅支持公网 HTTPS 域名，可带 /v1。请移除端口、参数、账号和其他路径。')
+      return
+    }
+    const next: AiSettingsInput = { ...(custom ? { compatible_origin: endpoint } : {}),
+      ...(canThink && current.thinking ? { thinking: true } : {}), schema_version: 1, model: current.model, mode: current.mode,
       timeout_seconds: timeout, system_prompt: prompt, ...(current.persona ? { persona: current.persona } : {}) }
     void perform(async () => accept(await configureAi({ kind: 'update', settings: next }), 'AI 设置已保存。'))
   }
@@ -164,7 +174,9 @@ function AiPreferences({ category, aiStatus, onSaved }: {
     if (!key) return
     if (key.length > 512 || !/^[!-~]+$/.test(key)) { setNotice('API Key 只接受无空格的可打印字符。'); return }
     void perform(async () => {
-      await saveAiKey(key)
+      if (changedTarget || unsupported) return
+      if (saved.compatible_origin) await saveAiKey(key, saved.compatible_origin)
+      else await saveAiKey(key)
       setSettings(previous => previous && { ...previous, credential: 'configured' })
       setNotice('API Key 已加密保存。')
       onSaved('configured')
@@ -173,12 +185,19 @@ function AiPreferences({ category, aiStatus, onSaved }: {
 
   return <>
     <SettingsSection title={models ? 'AI 服务' : '回答方式'}>
-      {models && <SettingsRow title="DeepSeek 官方 API" description={aiOrigin}><Badge>自定义地址尚未接入</Badge></SettingsRow>}
+      {models && <SettingsRow title={saved.compatible_origin ? "OpenAI 兼容接口" : "DeepSeek 官方 API"} description={saved.origin}><Badge>{saved.compatible_origin ? "仅文字" : "官方"}</Badge></SettingsRow>}
       <form onSubmit={saveSettings} noValidate>
         {models ? <>
-          <SettingsRow id="setting-ai-model" title="模型名称" description="使用 DeepSeek 提供的模型 ID。">
+          <SettingsRow id="ai-address" title="API 地址" description="兼容服务仅支持公网 HTTPS 域名，可带 /v1。问题和上下文会交给该服务，请先确认可信。">
+            <Input aria-labelledby="ai-address" autoComplete="off" spellCheck={false} maxLength={260}
+              value={current.address} disabled={working} onChange={event => update('address', event.target.value)} />
+          </SettingsRow>
+          <SettingsRow id="setting-ai-model" title="模型名称" description={custom ? "填写服务商的文本模型 ID。" : "deepseek-flash 支持图片，deepseek-v4-pro 仅文字。"}>
             <Input aria-labelledby="setting-ai-model" value={current.model} maxLength={128} disabled={working}
               onChange={event => update('model', event.target.value)} />
+          </SettingsRow>
+          <SettingsRow id="ai-thinking" title="深度思考" description={canThink ? '开启后可能增加回复耗时和费用。' : '仅适用于已确认支持的官方模型。'}>
+            <Switch aria-labelledby="ai-thinking" checked={canThink && current.thinking} disabled={working || !canThink} onCheckedChange={value => update('thinking', value)} />
           </SettingsRow>
           <SettingsRow id="setting-ai-timeout" title="请求超时" description="整数，1 至 300 秒。">
             <Input aria-labelledby="setting-ai-timeout" type="number" inputMode="numeric" min={1} max={300} value={current.timeout}
@@ -204,12 +223,12 @@ function AiPreferences({ category, aiStatus, onSaved }: {
                 <option value="classmate">池边同桌</option><option value="lab">实验台奶蛙</option><option value="slow">慢慢游</option>
               </select>
             </SettingsRow>
-            <SettingsRow title="语气偏好" description="随请求发给 DeepSeek，请勿填写个人隐私或密钥。">
+            <SettingsRow title="语气偏好" description="随请求发给当前服务，请勿填写个人隐私或密钥。">
               <Textarea aria-label="语气偏好" value={persona.prompt} rows={3} maxLength={1200} disabled={working}
                 onChange={event => update('persona', { ...persona, prompt: event.target.value })} />
             </SettingsRow>
           </>}
-          <SettingsRow id="setting-ai-prompt" title="系统提示词" description="留空使用模式默认提示词。自定义内容将随聊天请求发给 DeepSeek。">
+          <SettingsRow id="setting-ai-prompt" title="系统提示词" description="留空使用模式默认提示词。自定义内容将随聊天请求发给当前服务。">
             <Textarea aria-labelledby="setting-ai-prompt" value={current.prompt} rows={4} maxLength={4096} disabled={working}
               style={{ width: 'min(300px, 100%)', resize: 'vertical' }} onChange={event => update('prompt', event.target.value)} />
           </SettingsRow>
@@ -223,29 +242,29 @@ function AiPreferences({ category, aiStatus, onSaved }: {
       </form>
     </SettingsSection>
     {models && <SettingsSection title="凭据与连接">
-      <form onSubmit={saveCredential}>
-        <SettingsRow title="DeepSeek API Key" description={credentialConfigured ? '已由 Windows 加密保存。输入新 Key 可替换。' : '未保存。输入后由 Windows 加密保存。'}>
-          <Input name="api-key" aria-label="DeepSeek API Key" type="password" autoComplete="off" maxLength={512} required
+      <form key={saved.origin} onSubmit={saveCredential}>
+        <SettingsRow title={label + " API Key"} description={credentialConfigured ? '已由 Windows 加密保存。输入新 Key 可替换。' : '未保存。输入后由 Windows 加密保存。'}>
+          <Input key={saved.origin + String(changedTarget)} name="api-key" aria-label={label + " API Key"} type="password" autoComplete="off" maxLength={512} required
             disabled={working || unsupported} />
           <Button type="submit" disabled={working || unsupported}>保存 Key</Button>
-          <AlertDialog title="删除本机 API Key" description="此操作会移除本机 Windows 账户已保存的 DeepSeek API Key。再次使用时需要重新输入。"
-            confirm="确认删除" trigger={<Button disabled={working || !credentialConfigured}>删除 Key</Button>}
+          <AlertDialog title="删除本机 API Key" description="此操作会移除本机 Windows 账户为当前服务保存的 API Key。再次使用时需要重新输入。"
+            confirm="确认删除" trigger={<Button disabled={working || changedTarget || !credentialConfigured}>删除 Key</Button>}
             onConfirm={() => void perform(async () => {
-              await configureAi({ kind: 'delete_key' })
+              await configureAi(saved.compatible_origin ? { kind: 'delete_key', target: saved.compatible_origin } : { kind: 'delete_key' })
               setSettings(previous => previous && { ...previous, credential: 'missing' })
               setNotice('已删除本机保存的 API Key。')
               onSaved('missing')
             })} />
         </SettingsRow>
       </form>
-      <SettingsRow title="连接测试" description="使用已保存的模型和 Key 发送简短测试请求。DeepSeek 可能计费。">
-        <AlertDialog title="测试 DeepSeek 连接" confirm="开始测试"
-          description={`将向 ${aiOrigin} 发送固定测试文本，最多请求 1 个输出 token，可能产生计费。聊天记录和附件不会发送。`}
+      <SettingsRow title="连接测试" description="使用已保存的模型和 Key 发送简短测试请求。服务商可能计费。">
+        <AlertDialog title={`测试 ${label} 连接`} confirm="开始测试"
+          description={`将向 ${saved.origin} 发送固定测试文本，最多请求 1 个输出 token，可能产生计费。聊天记录和附件不会发送。`}
           trigger={<Button disabled={working || unsupported || !credentialConfigured}>测试连接</Button>}
           onConfirm={() => void perform(async () => {
             setNotice('正在测试连接…')
             await configureAi({ kind: 'test_connection' })
-            setNotice('DeepSeek 连接测试通过。')
+            setNotice(label + ' 连接测试通过。')
           })} />
       </SettingsRow>
     </SettingsSection>}

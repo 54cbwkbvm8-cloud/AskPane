@@ -183,7 +183,7 @@ export function App() {
     void getAiStatus().then(status => {
       if (revision !== statusRevision.current) return
       setAiStatus(status)
-      setServiceLabel(status.credential === 'missing' ? 'AI 服务就绪 · 待配置 API Key' : 'AI 服务就绪')
+      setServiceLabel((status.compatible_origin ? new URL(status.compatible_origin).hostname : 'AI 服务就绪') + (status.credential === 'missing' ? ' · 待配置 API Key' : ''))
     }).catch(error => {
       if (revision !== statusRevision.current) return
       setAiStatus(null)
@@ -237,8 +237,8 @@ export function App() {
       const current = await configureAi({ kind: 'get' })
       if (!current) throw 'ai_configuration'
       if (current.mode !== mode) {
-        const { schema_version, model, timeout_seconds, system_prompt, persona } = current
-        await configureAi({ kind: 'update', settings: { schema_version, model, mode, timeout_seconds, system_prompt, persona } })
+        const { schema_version, model, timeout_seconds, system_prompt, persona, compatible_origin, thinking } = current
+        await configureAi({ kind: 'update', settings: { schema_version, model, mode, timeout_seconds, system_prompt, persona, compatible_origin, thinking } })
       }
       refreshService()
     } catch (error) {
@@ -446,7 +446,7 @@ export function App() {
                         : native && aiStatus?.credential === 'missing'
                           ? <EmptyState title="欢迎使用超级奶蛙助手">
                             <div className="welcome-setup">
-                              <p>在线问答需要 DeepSeek API Key。发送问题或测试连接时，服务商可能收费。</p>
+                              <p>在线问答需要对应服务的 API Key。发送问题或测试连接时，服务商可能收费。</p>
                               <Button variant="primary" onClick={() => { setSettingsStart('models'); navigate('settings') }}>
                                 配置 AI 服务<Icon name="chevron" />
                               </Button>
@@ -564,7 +564,7 @@ export function App() {
         {attachmentDetail.preview && <pre className="attachment-excerpt">{attachmentDetail.preview}</pre>}
       </Dialog>}
       {attachments.confirmation && <Dialog open title="确认发送附件内容"
-        description="仅发送下列文件的本地提取内容至 DeepSeek。图片只发送文件名、格式和大小。预览为开头片段，费用是估算。"
+        description={`将提取内容发送至 ${aiStatus?.compatible_origin ?? "DeepSeek"}。普通附件中的图片仅发送元数据。如需识别，请改用截图菜单的本地图片入口。预览为开头片段，费用是估算。`}
         onOpenChange={open => attachments.setConfirmation(open)}
         actions={<><Button onClick={() => attachments.setConfirmation(false)}>取消</Button>
           <Button variant="primary" onClick={() => { void attachments.approve(ids => submit(ids)) }}>确认发送</Button></>}>

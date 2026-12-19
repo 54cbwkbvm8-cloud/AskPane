@@ -18,6 +18,7 @@ from .chat_provider import (
     ProviderRequestError,
 )
 from .deepseek_errors import http_error_message, redact_sensitive
+from .compatible_api import pinned_request
 from .vision_support import image_model_error
 
 MAX_EVENT_BYTES = 128 * 1024
@@ -116,19 +117,32 @@ class DeepSeekStream:
                 "model": config.model,
                 "messages": self._request.messages,
                 "stream": True,
-                "thinking": {"type": "disabled"},
             }
+            endpoint = f"{config.base_url.rstrip('/')}/chat/completions"
+            extra, headers = {}, {}
+            if config.compatible_origin:
+                try:
+                    endpoint, host = pinned_request(config.compatible_origin)
+                except (ValueError, OSError) as exc:
+                    raise ProviderRequestError("无法验证服务地址。", "connect_error") from exc
+                headers["Host"] = host
+                extra["extensions"] = {"sni_hostname": host}
+                if self._stop_event.is_set():
+                    raise ProviderCancelledError()
+            else:
+                payload["thinking"] = {"type": "enabled" if config.thinking else "disabled"}
             if self._request.max_tokens is not None:
                 payload["max_tokens"] = self._request.max_tokens
             with client.stream(
                 "POST",
-                f"{config.base_url.rstrip('/')}/chat/completions",
+                endpoint,
                 headers={
+                    **headers,
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                     "Accept": "text/event-stream",
                 },
-                json=payload,
+                json=payload, **extra,
             ) as response:
                 with self._state_lock:
                     self._response = response
@@ -139,6 +153,8 @@ class DeepSeekStream:
                 if not 200 <= status < 300:
                     code = HTTP_CODES.get(status, "server_error" if status >= 500 else "provider_error")
                     log_event("api_http_error", status_code=status, error_type="http")
+                    if config.compatible_origin:
+                        raise ProviderRequestError("兼容服务拒绝了请求。", code)
                     raise ProviderRequestError(http_error_message(status, error_body(response), api_key), code)
                 try:
                     for payload in sse_data(response):

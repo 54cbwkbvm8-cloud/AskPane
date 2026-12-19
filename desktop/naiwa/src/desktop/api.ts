@@ -5,7 +5,7 @@ export const native = isTauri()
 export const maxInputBytes = 2000
 export type Chunk = { id: number; session: number; seq: number; text: string }
 export type HistoryItem = { role: 'user' | 'assistant'; content: string }
-export type AiStatus = { credential: 'configured' | 'missing'; model: string; mode: 'quiz' | 'global_assistant'; streaming: boolean; images: boolean; timeout_seconds: number }
+export type AiStatus = { compatible_origin?: string; credential: 'configured' | 'missing'; model: string; mode: 'quiz' | 'global_assistant'; streaming: boolean; images: boolean; timeout_seconds: number }
 type AiRequest = { id: number; session: number; text: string; history: HistoryItem[]; attachmentIds?: number[]; imageGrant?: string }
 type Terminal = { status: 'completed' | 'cancelled' } | { status: 'timed_out' | 'failed'; code: string }
 export type WindowAction = 'topmost' | 'passive' | 'compact' | 'activate' | 'shortcut' | 'close_to_tray' | 'restore_position'
@@ -33,14 +33,14 @@ export function getAiStatus() {
   return invoke<AiStatus>('ai_status')
 }
 
-export function saveAiKey(key: string) {
-  return invoke<void>('ai_save_key', { key })
+export function saveAiKey(key: string, target?: string) {
+  return invoke<void>('ai_save_key', { key, target })
 }
 
 export type Persona = { strength: 'off' | 'light' | 'full'; style: 'classmate' | 'lab' | 'slow'; prompt: string }
-export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & { schema_version: 1; system_prompt: string | null; persona?: Persona }
-export type AiSettings = AiSettingsInput & { credential: AiStatus['credential']; provider: 'deepseek'; origin: string; source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved' }
-type AiSettingsAction = { kind: 'get' | 'reset' | 'delete_key' | 'test_connection' }
+export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & { schema_version: 1; system_prompt: string | null; persona?: Persona; compatible_origin?: string; thinking?: boolean }
+export type AiSettings = AiSettingsInput & { credential: AiStatus['credential']; provider: 'deepseek' | 'compatible'; origin: string; source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved' }
+type AiSettingsAction = { kind: 'get' | 'reset' | 'test_connection' } | { kind: 'delete_key'; target?: string }
   | { kind: 'update'; settings: AiSettingsInput }
 
 export type Attachment = {
@@ -122,22 +122,22 @@ export function safeMessage(error: unknown) {
     case 'history_storage': return '无法保存或读取会话。'
     case 'missing_component': return '缺少 AI 服务或其他配套组件。'
     case 'timeout': return '本地服务未及时响应。'
-    case 'connect_timeout': return '连接 DeepSeek 超时，请检查网络。'
-    case 'read_timeout': return '等待 DeepSeek 回复超时，请重试。'
-    case 'credential_missing': return '请先在设置中保存 DeepSeek API Key。'
-    case 'api_key_invalid': return 'DeepSeek 拒绝了 API Key，请检查设置。'
-    case 'insufficient_balance': return 'DeepSeek 账户余额不足。'
-    case 'permission_denied': return 'DeepSeek 拒绝了访问权限。'
+    case 'connect_timeout': return '连接服务超时，请检查网络。'
+    case 'read_timeout': return '等待服务回复超时，请重试。'
+    case 'credential_missing': return '请先在设置中保存当前服务的 API Key。'
+    case 'api_key_invalid': return '服务商拒绝了 API Key，请检查设置。'
+    case 'insufficient_balance': return '服务账户余额不足。'
+    case 'permission_denied': return '服务商拒绝了访问权限。'
     case 'rate_limited': return '请求太频繁，请稍后重试。'
     case 'unsupported_model': return '配置的模型不可用，请检查模型设置。'
-    case 'invalid_request': return 'DeepSeek 拒绝了请求参数，请检查模型配置。'
-    case 'tls_error': return '无法验证 DeepSeek 的安全连接。'
-    case 'dns_error': return '无法解析 DeepSeek 服务地址。'
+    case 'invalid_request': return '服务商拒绝了请求参数，请检查模型配置。'
+    case 'tls_error': return '无法验证服务端的安全连接。'
+    case 'dns_error': return '无法解析 AI 服务地址。'
     case 'connect_error':
-    case 'network_error': return '无法连接 DeepSeek，请检查网络。'
-    case 'invalid_response': return 'DeepSeek 的流式回复无效或中断。'
+    case 'network_error': return '无法连接 AI 服务，请检查网络。'
+    case 'invalid_response': return 'AI 服务的流式回复无效或中断。'
     case 'response_limit': return '回复超过安全长度限制。'
-    case 'server_error': return 'DeepSeek 服务暂时不可用，请稍后重试。'
+    case 'server_error': return 'AI 服务暂时不可用，请稍后重试。'
     case 'credential_error': return '无法读取已保存的 API Key，请在设置中重新输入。'
     case 'ai_configuration':
     case 'config_error':

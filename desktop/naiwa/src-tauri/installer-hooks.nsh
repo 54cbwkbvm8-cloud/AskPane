@@ -1,10 +1,20 @@
 ; Remove only the exact command owned by this installation.
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Preserve opt-in state when the updater replaces this installation in place.
   Push $0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $0
+  ${Unless} ${Errors}
+    Pop $0
+    Goto naiwaKeepRegistration
+  ${EndUnless}
+  ClearErrors
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NaiwaGlory"
   StrCmpS $0 '"$INSTDIR\naiwa-modern.exe"' 0 +2
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NaiwaGlory"
   Pop $0
+  naiwaKeepRegistration:
 !macroend
 
 ; Tauri's COM update may leave an AppID-only link on a redirected desktop.
