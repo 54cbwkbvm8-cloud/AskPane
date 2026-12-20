@@ -67,3 +67,50 @@
     Call NaiwaDesktopLink
   ${EndIf}
 !macroend
+
+; The Tauri checkbox only handles the bundle-ID folders. Never recursively
+; remove the shared legacy profile, browser state, models or unknown files.
+!macro NaiwaRemoveKnownFiles
+  Push $0
+  Push $1
+  StrCpy $1 "$LOCALAPPDATA\NaiwaModern"
+  System::Call 'kernel32::GetFileAttributesW(w r1) i.r0'
+  IntCmp $0 -1 naiwaClearDone
+  IntOp $0 $0 & 0x410
+  IntCmp $0 0x10 naiwaClearHistory naiwaClearBlocked naiwaClearBlocked
+  naiwaClearHistory:
+    ClearErrors
+    Delete "$1\history-v1.sqlite3"
+    IfErrors naiwaClearBlocked
+    Delete "$1\history-v1.sqlite3-wal"
+    Delete "$1\history-v1.sqlite3-shm"
+    Delete "$1\history-v1.sqlite3-journal"
+    Delete "$1\appearance-v1.json"
+    Delete "$1\shortcuts-v1.json"
+    Delete "$1\window-policy-v1.json"
+    IfErrors naiwaClearBlocked
+    StrCpy $1 "$1\personalization"
+    System::Call 'kernel32::GetFileAttributesW(w r1) i.r0'
+    IntCmp $0 -1 naiwaClearDone
+    IntOp $0 $0 & 0x410
+    IntCmp $0 0x10 naiwaClearAvatar naiwaClearBlocked naiwaClearBlocked
+  naiwaClearAvatar:
+    Delete "$1\user-avatar.png"
+    IfErrors naiwaClearBlocked naiwaClearDone
+  naiwaClearBlocked:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "部分本机数据无法安全清除，可能有文件正在使用或目录是链接。请在退出所有版本后核对。" /SD IDOK
+  naiwaClearDone:
+    Pop $1
+    Pop $0
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+  ${AndIfNot} ${Silent}
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "还要永久删除新版助手的聊天记录、窗口与外观设置、快捷键和头像吗？此操作无法撤销。选择“否”保留这些数据。$\r$\n$\r$\n共享的 AI 设置、密钥、离线模型和独立浏览器资料会保留。请参阅使用说明。" /SD IDNO IDNO naiwaRetain
+    !insertmacro NaiwaRemoveKnownFiles
+    naiwaRetain:
+  ${EndIf}
+!macroend

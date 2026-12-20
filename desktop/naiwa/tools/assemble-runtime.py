@@ -77,7 +77,7 @@ def main():
             if (path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or path.name.lower() in DENIED):
                 raise ValueError('Forbidden file in payload')
-            if not path.is_file():
+            if not path.is_file() or ".github" in path.relative_to(source).parts:
                 continue
             if path.suffix.lower() == '.py' and path.parent.name in ('sherpa_onnx', '_sounddevice_data'):
                 # PyInstaller already includes the imported modules in its frozen archive.

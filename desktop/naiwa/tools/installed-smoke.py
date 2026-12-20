@@ -218,11 +218,12 @@ def loopback_chat(owned, out, result, calls):
         # UIA can see the editor before the new document is ready for input.
         # Wait on read-only state. Never replay an ambiguous write or send.
         ui.wait_for(lambda: ui.point("输入你的问题", owned(), value=""), "Editor not empty")
-        written = ui.point("输入你的问题", owned(), set_value=text)
-        if not written:
-            result["editor_value_visible_after_failed_set"] = bool(
-                ui.point("输入你的问题", owned(), value=text))
-        assert written
+        # A stale ValuePattern may still contain the old value after SetValue.
+        # Write once, then require an independent exact read from the owned editor
+        # on every turn. The actual provider payload is checked again below.
+        immediate = ui.point("输入你的问题", owned(), set_value=text)
+        result.setdefault("immediate_editor_echo", []).append(bool(immediate))
+        ui.wait_for(lambda: ui.point("输入你的问题", owned(), value=text), "Editor mismatch")
         ui.wait_for(lambda: ui.point("发送", owned(), clickable=True), "No enabled send")
         assert ui.point("发送", owned(), invoke=True)
         ui.wait_for(lambda: len(calls) == index, "No matching loopback call")
