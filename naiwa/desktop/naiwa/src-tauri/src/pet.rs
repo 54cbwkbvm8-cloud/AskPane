@@ -8,7 +8,7 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tauri::State;
+use tauri::{Emitter, State};
 use tokio::{
     io::AsyncWriteExt,
     net::windows::named_pipe::{ClientOptions, NamedPipeClient},
@@ -41,7 +41,18 @@ pub enum Action {
     Start,
     Status,
     Toggle,
+    #[cfg(test)]
     Bubble,
+    Idle,
+    Thinking,
+    Responding,
+    Listening,
+    Error,
+    Answer {
+        text: String,
+    },
+    Dismiss,
+    Theme,
     Stop,
 }
 
@@ -51,6 +62,17 @@ pub struct Status {
     visible: Option<bool>,
     state: Option<String>,
     visibility_event: bool,
+}
+
+impl Status {
+    fn disconnected() -> Self {
+        Self {
+            trusted: false,
+            visible: None,
+            state: None,
+            visibility_event: false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -74,6 +96,7 @@ struct Session {
     sid: String,
     token: String,
     sequence: u32,
+    pending: Vec<&'static str>,
 }
 
 #[tauri::command]
@@ -85,12 +108,7 @@ pub(crate) async fn pet_demo(
 ) -> Result<Status, Error> {
     if matches!(action, Action::Stop) {
         pet.stop().await;
-        return Ok(Status {
-            trusted: false,
-            visible: None,
-            state: None,
-            visibility_event: false,
-        });
+        return Ok(Status::disconnected());
     }
     let mut guard = pet.0.lock().await;
     if shutdown.started() {
@@ -102,11 +120,14 @@ pub(crate) async fn pet_demo(
         }
     }
     if guard.is_none() {
-        if !matches!(action, Action::Start) {
-            return Err(Error::Exited);
+        match action {
+            Action::Status => return Ok(Status::disconnected()),
+            Action::Start => {
+                let path = bundled(&["sidecars", "pet", "奶蛙桌宠.exe"])?;
+                *guard = Some(Session::launch(&path).await?);
+            }
+            _ => return Err(Error::Exited),
         }
-        let path = bundled(&["sidecars", "pet", "奶蛙桌宠.exe"])?;
-        *guard = Some(Session::launch(&path).await?);
     }
     let session = guard.as_mut().ok_or(Error::Exited)?;
     if session.connection.is_none() {
@@ -120,6 +141,59 @@ pub(crate) async fn pet_demo(
 }
 
 impl Pet {
+    pub async fn for_capture<T>(
+        &self,
+        capture: impl AsyncFnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut guard = self.0.lock().await;
+        if let Some(session) = guard.as_mut() {
+            if session.child.try_wait()?.is_some() {
+                *guard = None;
+            }
+        }
+        if crate::screen_win32::unowned_pet(guard.as_ref().and_then(|session| session.child.id())) {
+            return Err(Error::CapturePet);
+        }
+        let Some(session) = guard.as_mut() else {
+            return capture().await;
+        };
+        if session.connection.is_none() {
+            return Err(Error::CapturePet);
+        }
+        match session.call("capture.hide", json!({})).await {
+            Ok(_) => {}
+            Err(Error::CaptureBusy) => return Err(Error::CaptureBusy),
+            Err(_) => {
+                // Dropping the connection triggers the pet's own capture recovery.
+                session.connection = None;
+                return Err(Error::CapturePet);
+            }
+        }
+        let image = capture().await;
+        if session.call("capture.restore", json!({})).await.is_err() {
+            session.connection = None;
+            return Err(Error::CapturePet);
+        }
+        image
+    }
+
+    pub async fn toggle(&self) -> Result<(), Error> {
+        let mut guard = self.0.lock().await;
+        let session = guard.as_mut().ok_or(Error::Exited)?;
+        if session.child.try_wait()?.is_some() {
+            *guard = None;
+            return Err(Error::Exited);
+        }
+        if session.connection.is_none() {
+            session.connect().await?;
+        }
+        if let Err(error) = session.call("pet.toggle_visibility", json!({})).await {
+            session.connection = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub async fn stop(&self) {
         let mut guard = self.0.lock().await;
         if let Some(mut session) = guard.take() {
@@ -127,13 +201,36 @@ impl Pet {
         }
     }
 
-    pub async fn keep_alive(&self) {
-        if let Ok(mut guard) = self.0.try_lock() {
-            if let Some(session) = guard.as_mut() {
-                if session.connection.is_some() && session.call("ping", json!({})).await.is_err() {
-                    session.connection = None;
-                }
+    pub async fn keep_alive(&self, app: &tauri::AppHandle, heartbeat: bool) {
+        let Ok(mut guard) = self.0.try_lock() else {
+            return;
+        };
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        // Read only when the pipe has data or the original heartbeat is due.
+        if let Some(pipe) = session.connection.as_ref() {
+            let ready = heartbeat
+                || tokio::time::timeout(Duration::from_millis(1), pipe.readable())
+                    .await
+                    .is_ok();
+            if ready && session.call("ping", json!({})).await.is_err() {
+                session.connection = None;
+                session.pending.clear();
+                return;
             }
+        }
+        let actions = std::mem::take(&mut session.pending);
+        drop(guard);
+        for action in actions {
+            if action == "exit" {
+                crate::exit_application(app);
+                return;
+            }
+            if !matches!(action, "stop" | "close") {
+                crate::window::show(app, true);
+            }
+            let _ = app.emit_to("main", "naiwa-pet-action", action);
         }
     }
 }
@@ -182,6 +279,7 @@ impl Session {
             sid,
             token,
             sequence: 0,
+            pending: Vec::new(),
         };
         if let Err(error) = session.connect().await {
             let _ = session.child.kill().await;
@@ -236,8 +334,11 @@ impl Session {
             {
                 return Err(Error::Identity);
             }
-            self.call("event.subscribe", json!({"events": ["pet.visibility"]}))
-                .await?;
+            self.call(
+                "event.subscribe",
+                json!({"events": ["pet.visibility","pet.menu","bubble.event"]}),
+            )
+            .await?;
             Ok(())
         }
         .await;
@@ -284,11 +385,46 @@ impl Session {
                     {
                         visibility = true
                     }
+                    ("evt", None, Some(event @ ("pet.menu" | "bubble.event")), None, None) => {
+                        let key = if event == "pet.menu" {
+                            "item"
+                        } else {
+                            "action"
+                        };
+                        let value = reply
+                            .payload
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .ok_or(Error::Protocol)?;
+                        let action = match (event, value) {
+                            ("pet.menu", "chat") => "chat",
+                            ("pet.menu", "settings") => "settings",
+                            ("pet.menu", "about") => "about",
+                            ("pet.menu", "screenshot") => "region",
+                            ("pet.menu", "screen_recognition") => "screen",
+                            ("pet.menu", "exit") => "exit",
+                            ("pet.menu", "copy_answer") | ("bubble.event", "copy") => "copy",
+                            ("pet.menu", "show_answer" | "tray") | ("bubble.event", "show") => {
+                                "show"
+                            }
+                            ("bubble.event", "stop") => "stop",
+                            ("bubble.event", "close") => "close",
+                            _ => return Err(Error::Protocol),
+                        };
+                        if self.pending.len() < 32 {
+                            self.pending.push(action)
+                        }
+                    }
                     ("evt", None, Some("pet.error"), None, None) => (),
                     ("ack", Some(expected), Some(actual), Some(true), None)
                         if expected == id && actual == name =>
                     {
                         return Ok((reply.payload, visibility))
+                    }
+                    ("err", Some(expected), Some("error"), None, Some("rate_limited"))
+                        if expected == id && name == "capture.hide" && reply.payload.is_empty() =>
+                    {
+                        return Err(Error::CaptureBusy);
                     }
                     _ => return Err(Error::Protocol),
                 }
@@ -303,13 +439,44 @@ impl Session {
         let mut event = false;
         match action {
             Action::Toggle => event |= self.call("pet.toggle_visibility", json!({})).await?.1,
+            Action::Idle
+            | Action::Thinking
+            | Action::Responding
+            | Action::Listening
+            | Action::Error => {
+                let state = match action {
+                    Action::Thinking => "thinking",
+                    Action::Responding => "responding",
+                    Action::Listening => "listening",
+                    Action::Error => "error",
+                    _ => "idle",
+                };
+                self.call("state.set", json!({"state":state})).await?;
+            }
+            Action::Dismiss => {
+                self.call("bubble.hide", json!({})).await?;
+            }
+            Action::Theme => {
+                self.call(
+                    "bubble.theme",
+                    json!({"theme":if dark{"dark"}else{"light"}}),
+                )
+                .await?;
+            }
+            Action::Answer { text } => {
+                if text.trim().is_empty() || text.len() > 60 * 1024 || text.contains('\0') {
+                    return Err(Error::BadInput);
+                }
+                self.call("bubble.show",json!({"theme":if dark{"dark"}else{"light"},"blocks":[{"type":"p","text":text}]})).await?;
+            }
+            #[cfg(test)]
             Action::Bubble => {
                 self.call("state.set", json!({"state":"responding"}))
                     .await?;
                 let theme = if dark { "dark" } else { "light" };
                 self.call(
                     "bubble.show",
-                    json!({"theme":theme,"blocks":[{"type":"p","text":"奶蛙 M1 · 本地合成气泡"}]}),
+                    json!({"theme":theme,"blocks":[{"type":"p","text":"奶蛙助手 · 气泡测试"}]}),
                 )
                 .await?;
             }
@@ -437,6 +604,17 @@ mod tests {
                 .as_deref(),
             Some("responding")
         );
+        session.perform(Action::Thinking, false).await.unwrap();
+        session
+            .perform(
+                Action::Answer {
+                    text: "合成回答".into(),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        session.perform(Action::Dismiss, true).await.unwrap();
         session.connection = None;
         session.connect().await.unwrap();
         session.shutdown().await;

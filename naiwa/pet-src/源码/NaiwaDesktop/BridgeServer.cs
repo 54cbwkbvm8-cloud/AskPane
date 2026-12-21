@@ -121,7 +121,11 @@ internal sealed class BridgeServer : IDisposable
 	{
 		try
 		{
+#if NET10_0_OR_GREATER
+			return NamedPipeServerStreamAcl.Create(
+#else
 			return new NamedPipeServerStream(
+#endif
 				pipeName,
 				PipeDirection.InOut,
 				1,

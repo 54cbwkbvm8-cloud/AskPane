@@ -433,10 +433,18 @@ internal sealed class PetWindow : Form, IPetHost
 		contextMenuStrip2.Items.Insert(0, hungerItem);
 		contextMenuStrip2.Items.Add("使用说明书", null, (object param0, EventArgs param1) =>
 		{
+#if NET10_0_OR_GREATER
+			MessageBox.Show(this,
+				"按住左键拖动奶蛙，双击或轻点肚子与它互动。右键打开菜单，可查看动作或调整大小。\n\n"
+				+ "连接助手后，使用“打开对话”提问。回答气泡可能被旁人看到。\n\n"
+				+ "请在助手输入框中添加附件。不要把文件拖给桌宠，以免触发回收站操作。",
+				"奶蛙桌宠 · 使用说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+#else
 			Process.Start(new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "使用说明.txt"))
 			{
 				UseShellExecute = true
 			});
+#endif
 		});
 		contextMenuStrip2.Items.Add(new ToolStripSeparator());
 		AddBridgeItem(contextMenuStrip2, "打开对话", "chat");
@@ -559,6 +567,13 @@ internal sealed class PetWindow : Form, IPetHost
 		toolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
 		autoRunItem = new ToolStripMenuItem("开机自启动", null, (object param0, EventArgs param1) =>
 		{
+#if NET10_0_OR_GREATER
+			if (ownedByAssistant)
+			{
+				Emit("pet.menu", M("item", "settings"));
+				return;
+			}
+#endif
 			SetAutoRun(!settings.AutoRun);
 		});
 		toolStripMenuItem.DropDownItems.Add(autoRunItem);
@@ -683,6 +698,11 @@ internal sealed class PetWindow : Form, IPetHost
 		{
 			return;
 		}
+#if NET10_0_OR_GREATER
+		if (ownedByAssistant)
+			autoRunItem.Text = "登录启动（助手设置 → 通用）";
+		else
+#endif
 		SetToggleMark(autoRunItem, settings.AutoRun);
 		SetToggleMark(fullscreenItem, settings.AutoHide);
 		if (soundItem != null)

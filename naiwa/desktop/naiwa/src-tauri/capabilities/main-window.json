@@ -15,13 +15,23 @@
     "allow-ai-cancel",
     "allow-ai-status",
     "allow-ai-save-key",
+    "allow-login-start",
     "allow-window-policy",
     "allow-window-options",
+    "allow-window-opacity",
+    "allow-shortcut-bindings",
+    "allow-screenshot-control",
+    "allow-screenshot-pixels",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "allow-pet-demo",
     "allow-ai-settings",
     "allow-chat-history",
     "allow-appearance-preferences",
     "allow-profile-avatar",
+    "allow-chat-personalization",
+    "allow-voice",
+    "allow-official-browser",
     "allow-attachment-manage"
   ]
 }

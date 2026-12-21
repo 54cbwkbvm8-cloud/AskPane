@@ -64,3 +64,16 @@ it('rejects non-PNG and remote renderer URLs from the reply', async () => {
   mock.invoke.mockResolvedValueOnce({ kind: 'current', image: preview })
   await expect(loadProfileAvatar()).resolves.toBe(preview)
 })
+
+it('isolates the assistant picture and its reset from the user avatar', async () => {
+  const onChange = vi.fn()
+  mock.invoke.mockResolvedValueOnce({ kind: 'current', image: preview })
+  await expect(loadProfileAvatar(true)).resolves.toBe(preview)
+  expect(mock.invoke).toHaveBeenCalledWith('profile_avatar', { assistant: true, request: { kind: 'load' } })
+  mock.invoke.mockResolvedValueOnce({ kind: 'current', image: null })
+  render(<ProfileAvatar assistant image={preview} onChange={onChange} />)
+  expect(screen.getByAltText('当前奶蛙头像').getAttribute('src')).toBe(preview)
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认奶蛙头像' }))
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(null))
+  expect(mock.invoke).toHaveBeenLastCalledWith('profile_avatar', { assistant: true, request: { kind: 'reset' } })
+})

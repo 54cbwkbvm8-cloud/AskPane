@@ -5,7 +5,8 @@ from pathlib import Path
 import ssl
 import sys
 
-RUNTIME_PACKAGES = ('httpx', 'httpcore', 'anyio', 'certifi', 'h11', 'idna', 'typing-extensions', 'pyinstaller')
+RUNTIME_PACKAGES = ('httpx', 'httpcore', 'anyio', 'certifi', 'h11', 'idna', 'typing-extensions', 'pyinstaller',
+                    'sherpa-onnx', 'sounddevice', 'webrtcvad-wheels', 'cffi', 'pycparser')
 
 
 def license_files(name):
@@ -34,7 +35,7 @@ def main():
     openssl_version = ssl.OPENSSL_VERSION.split()[1]
     openssl_license = Path(__file__).resolve().parents[1] / 'sidecars' / 'licenses' / f'openssl-{openssl_version}.txt'
     sections = [
-        'Naiwa M2 Python Sidecar third-party notices',
+        'Naiwa Python Sidecar third-party notices',
         'CPython ' + sys.version.split()[0],
         python_license.read_text(encoding='utf-8-sig').strip(),
         ssl.OPENSSL_VERSION,

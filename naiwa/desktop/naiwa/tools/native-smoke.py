@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import contextmanager
+import queue
+import threading
 import ctypes
 from ctypes import wintypes as w
 import json
@@ -75,6 +78,7 @@ MODERN_WINDOW_TITLES = ('超级奶蛙助手', '奶蛙的荣光 M1')
 HOTKEY = (0x11, 0x12, 0x79)
 NO_ACTIVATE = 0x08000000
 TOPMOST = 0x8
+OWNED_POINTER_TAG = 0x4E35434B
 
 UIA = r'''
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -166,6 +170,10 @@ foreach($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants,$cond
  }
  $r=$node.Current.BoundingRectangle
  if($r.Width -gt 0 -and $r.Height -gt 0){
+   if(__BOUNDS__){
+     Write-Output ('{0}|{1}|{2}|{3}' -f ([int]$r.X),([int]$r.Y),([int]$r.Width),([int]$r.Height))
+     return
+   }
    $coords=('{0}|{1}' -f ([int]($r.X+$r.Width/2)),([int]($r.Y+$r.Height/2)))
    if($node.Current.IsKeyboardFocusable -and $node.Current.IsEnabled){
      Write-Output $coords
@@ -281,8 +289,177 @@ def sample_motion(hwnd, output, name, seconds):
         print('CAPTURE', f'{name}.gif', 'distinct_frames', len(frames), flush=True)
 
 
+def _read_script():
+    """Reuse the exact point predicates. No script or action flags come from the pipe."""
+    body = UIA[UIA.index('$condition='):]
+    # The primary target is constant. Only the verified selector may supply a second HWND.
+    body = ('$handle=if($q.overlay){[long]$q.overlay}else{$bound}\n'
+            '$root=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]$handle)\n' + body)
+    body = body.replace("'__NAME__'", '$q.name').replace("'__VALUE__'", '$q.value')
+    for key in ('MATCH_VALUE', 'CLICKABLE', 'FOCUSED', 'BOUNDS', 'EXISTS', 'SELECTED'):
+        body = body.replace(f'__{key}__', '$q.' + key.lower())
+    for key in ('SET_VALUE', 'SCROLL', 'INVOKE', 'SELECT', 'FOCUS', 'FOCUS_TARGET'):
+        body = body.replace(f'__{key}__', '$false')
+    if '__' in body:
+        raise ValueError('Unrecognized UIA option')
+    return r"""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.Encoding]::ASCII
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+function Read-Tray($q) {
+""" + _tray_script('$q.x', '$q.y', '$q.owner', '([long]$q.tray)') + r"""
+}
+function Read-Point($q) {
+""" + body + r"""
+}
+[Console]::WriteLine('READY')
+$bound=[long][Console]::ReadLine()
+if($bound -le 0){exit 0}
+[Console]::WriteLine('BOUND')
+while ($null -ne ($line=[Console]::ReadLine())) {
+ try {
+    $q=ConvertFrom-Json -InputObject $line
+    $answer=if($q.tray){Read-Tray $q}else{Read-Point $q}
+    [Console]::WriteLine('R'+[string]$answer)
+ } catch { [Console]::WriteLine('E') }
+}
+"""
+
+
+_reader = None
+
+
+@contextmanager
+def prepare_reader():
+    """Start the fixed query engine first. No window lookup until a single validated bind."""
+    hwnd = pid = None
+    if _reader is not None:
+        raise RuntimeError('Overlapping UIA session')
+    encoded = base64.b64encode(_read_script().encode('utf-16-le')).decode('ascii')
+    child = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+    lines = queue.Queue()
+
+    def receive():
+        try:
+            for line in child.stdout:
+                lines.put(line.strip())
+        finally:
+            lines.put(None)
+
+    synchronized = True
+
+    def query(*, target, **fields):
+        nonlocal synchronized
+        if not synchronized:
+            raise RuntimeError('UIA reader lost synchronization')
+        checkpoint()
+        if target != hwnd:
+            if not target or target != find('超级奶蛙助手 · 区域截图', pid):
+                raise RuntimeError('Unrecognized UIA selector')
+            fields['overlay'] = target
+        if hwnd_pid(hwnd) != pid or hwnd_pid(target) != pid:
+            raise RuntimeError('UIA target changed before query')
+        synchronized = False
+        submitted = time.monotonic()
+        child.stdin.write(json.dumps(fields, ensure_ascii=True).encode('ascii') + b'\n')
+        child.stdin.flush()
+        try:
+            line = lines.get(timeout=8)
+        except queue.Empty:
+            # A late answer must never be mistaken for the next control.
+            print(json.dumps({'event': 'uia_query_error', 'kind': 'query_timeout', 'readonly': True,
+                              'seconds': round(time.monotonic()-submitted, 3),
+                              'scope': 'tray' if fields.get('tray') else 'main' if target == hwnd else 'selector',
+                              'worker_alive': child.poll() is None, 'target_owned': hwnd_pid(target) == pid}),
+                  flush=True)
+            raise RuntimeError('Read-only UIA worker timed out') from None
+        checkpoint()
+        if hwnd_pid(hwnd) != pid or hwnd_pid(target) != pid:
+            raise RuntimeError('UIA target changed during query')
+        synchronized = True
+        if line == b'E':
+            print(json.dumps({'event': 'uia_query_error', 'kind': 'enumeration', 'readonly': True}), flush=True)
+            raise RuntimeError('Read-only UIA enumeration failed')
+        if not line or not line.startswith(b'R'):
+            raise RuntimeError('Unexpected UIA worker response')
+        if fields.get('tray'):
+            label = line[1:].decode('ascii')
+            return label if label in TRAY_LABELS.values() else None
+        values = tuple(map(int, line[1:].split(b'|'))) if line[1:] else None
+        if values and len(values) not in (2, 4):
+            raise RuntimeError('Invalid UIA coordinates')
+        return values
+
+    @contextmanager
+    def bind(window, process):
+        nonlocal hwnd, pid
+        global _reader
+        if (hwnd is not None or _reader is not None or type(window) is not int or window <= 0
+                or not process or hwnd_pid(window) != process or find(pid=process) != window):
+            raise RuntimeError('Invalid UIA session owner')
+        hwnd, pid = window, process
+        child.stdin.write(f'{hwnd}\n'.encode('ascii'))
+        child.stdin.flush()
+        try:
+            bound = lines.get(timeout=8)
+        except queue.Empty:
+            raise RuntimeError('UIA binding timed out') from None
+        if bound != b'BOUND' or hwnd_pid(hwnd) != pid:
+            raise RuntimeError('UIA owner changed during binding')
+        _reader = (hwnd, query, pid)
+        try:
+            yield
+        finally:
+            _reader = None
+
+    thread = threading.Thread(target=receive, daemon=True)
+    try:
+        started = time.monotonic()
+        thread.start()
+        # Measure cold assembly load separately from the original 8 s query limit.
+        # Windows cold load reached 7.969 s and cold Explorer launches timed out.
+        # Use the normal 20 s UI startup guard for READY, never for a query.
+        try:
+            ready = lines.get(timeout=20)
+        except queue.Empty:
+            print(json.dumps({'event': 'uia_query_error', 'kind': 'initialization_timeout',
+                              'seconds': round(time.monotonic()-started, 3), 'readonly': True}), flush=True)
+            raise RuntimeError('UIA initialization exceeded budget') from None
+        if ready != b'READY':
+            raise RuntimeError('Invalid UIA startup or target')
+        print(json.dumps({'event': 'm5_reader_ready', 'seconds': round(time.monotonic()-started, 3)}), flush=True)
+        yield bind
+    finally:
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.terminate()
+            child.wait(timeout=3)
+        thread.join(timeout=2)
+        child.stdout.close()
+
+
 def point(name, hwnd=None, scroll=False, invoke=False, selected=False, focus=False, select=False,
-          focused=False, exists=False, focus_target=False, value=None, set_value=None, clickable=False):
+          focused=False, exists=False, focus_target=False, value=None, set_value=None, clickable=False, bounds=False):
+    readonly = hwnd and not (scroll or invoke or select or focus or focus_target or set_value is not None)
+    # A visible, enabled target that already passes FromPoint needs no scroll.
+    # A miss still uses the original ScrollItemPattern and all its hit checks.
+    visible_first = scroll and clickable and not (
+        invoke or select or focus or focus_target or selected or focused or exists or bounds
+        or value is not None or set_value is not None)
+    if (readonly or visible_first) and _reader and (
+            hwnd == _reader[0] or (readonly and exists and hwnd == find('超级奶蛙助手 · 区域截图', _reader[2]))):
+        hit = _reader[1](target=hwnd, name=name, value=value or '', match_value=value is not None, selected=selected,
+                         focused=focused, exists=exists, clickable=clickable, bounds=bounds)
+        if readonly or hit:
+            return hit
     script = (
         UIA.replace('__HANDLE__', str(hwnd or 0))
         .replace('__NAME__', name.replace("'", "''"))
@@ -298,14 +475,37 @@ def point(name, hwnd=None, scroll=False, invoke=False, selected=False, focus=Fal
         .replace('__FOCUS_TARGET__', '$true' if focus_target else '$false')
         .replace('__CLICKABLE__', '$true' if clickable else '$false')
         .replace('__SELECT__', '$true' if select else '$false')
+        .replace('__BOUNDS__', '$true' if bounds else '$false')
     )
     encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-    try:
-        response = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                                  check=True, capture_output=True, encoding='utf-8', timeout=8,
-                                  creationflags=subprocess.CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        return None
+    # A short-lived WebView can disappear while UIA enumerates its children.
+    # Never repeat input or log PowerShell commands (which may include form data).
+    owner = hwnd_pid(hwnd) if readonly else None
+    deadline = time.monotonic() + 8
+    for attempt in (1, 2):
+        try:
+            response = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                                      check=True, capture_output=True, encoding='utf-8', errors='replace',
+                                      timeout=max(0.01, deadline-time.monotonic()), creationflags=subprocess.CREATE_NO_WINDOW)
+            break
+        except subprocess.TimeoutExpired:
+            if _reader and not readonly:
+                # The OS may already have delivered the action. Never let a wait_for
+                # predicate replay it when the response was lost.
+                print(json.dumps({'event': 'uia_query_error', 'kind': 'action_timeout',
+                                  'readonly': False}), flush=True)
+                raise RuntimeError('UIA action outcome unknown; refusing replay') from None
+            return None
+        except subprocess.CalledProcessError as error:
+            diagnostics = error.stderr or ''
+            kind = next((tag for tag in ('ElementNotAvailable', 'COMException', 'InvalidOperationException',
+                                         'OutOfMemoryException', 'MethodInvocationException')
+                         if tag in diagnostics), 'unknown')
+            print(json.dumps({'event': 'uia_query_error', 'attempt': attempt, 'code': error.returncode,
+                              'kind': kind, 'readonly': bool(readonly)}), flush=True)
+            if attempt == 2 or not owner or hwnd_pid(hwnd) != owner or time.monotonic() >= deadline:
+                raise
+            checkpoint()
     line = response.stdout.strip()
     return tuple(map(int, line.split('|'))) if line else None
 
@@ -387,9 +587,9 @@ def click_owned_control(hwnd, coordinates, *, right=False):
     # Keep pointer movement and button input in one SendInput packet.
     down, up = (8, 16) if right else (2, 4)
     moves = (
-        Mouse(normalized_x, normalized_y, 0, 0xC001, 0, 0),
-        Mouse(0, 0, 0, down, 0, 0),
-        Mouse(0, 0, 0, up, 0, 0),
+        Mouse(normalized_x, normalized_y, 0, 0xC001, 0, OWNED_POINTER_TAG),
+        Mouse(0, 0, 0, down, 0, OWNED_POINTER_TAG),
+        Mouse(0, 0, 0, up, 0, OWNED_POINTER_TAG),
     )
     values = (Input * len(moves))(*(Input(0, InputData(mouse=move)) for move in moves))
     assert user.SendInput(len(values), values, ctypes.sizeof(Input)) == len(values)
@@ -466,8 +666,55 @@ def root_hit(coords):
     return user.GetAncestor(user.WindowFromPoint(w.POINT(*coords)), 2)
 
 
+def tray_monitor(taskbar):
+    info = MonitorInfo()
+    info.size = ctypes.sizeof(info)
+    assert taskbar and user.GetMonitorInfoW(user.MonitorFromWindow(taskbar, 2), ctypes.byref(info))
+    r = info.monitor
+    return r.left, r.top, r.right, r.bottom
+
+
+def reveal_taskbar(taskbar):
+    # A hidden bar can publish icon rectangles below the bottom of the display.
+    # Hover over the verified Explorer strip only. Never change shell settings.
+    screen = tray_monitor(taskbar)
+    before = rect(taskbar)
+    edge = session_tools['exposed_taskbar_edge'](screen, before)
+    if not edge:
+        return
+
+    class AppBarData(ctypes.Structure):
+        _fields_ = [('size', w.DWORD), ('hwnd', w.HWND), ('message', w.UINT), ('edge', w.UINT),
+                    ('rectangle', w.RECT), ('param', w.LPARAM)]
+
+    data = AppBarData(size=ctypes.sizeof(AppBarData))
+    query = ctypes.windll.shell32.SHAppBarMessage
+    query.argtypes = (w.DWORD, ctypes.POINTER(AppBarData))
+    query.restype = ctypes.c_size_t
+    assert query(4, ctypes.byref(data)) & 1, 'Off-screen bar without Shell auto-hide confirmation'
+    checkpoint()
+    assert root_hit(edge) == taskbar, 'Auto-hide edge belongs to another window'
+    assert user.SetCursorPos(*edge)
+    left, top, right, bottom = screen
+
+    def visible_bar():
+        a, b, c, d = rect(taskbar)
+        return left <= a < c <= right and top <= b < d <= bottom and root_hit(edge) == taskbar
+
+    wait_for(visible_bar, 'Explorer did not reveal the verified notification area')
+    print(json.dumps({'event': 'tray_auto_reveal', 'before': before, 'after': rect(taskbar),
+                      'monitor': screen}), flush=True)
+
+
 def tray_controls():
     taskbar = user.FindWindowW('Shell_TrayWnd', None)
+    reveal_taskbar(taskbar)
+    if _reader:
+        # Do not enumerate the desktop for a chevron if our registered icon is
+        # already on the taskbar. click_tray_icon independently checks the exact label.
+        bounds = tray_rect(_reader[2])
+        if bounds and root_hit(((bounds[0]+bounds[2])//2, (bounds[1]+bounds[3])//2)) == taskbar:
+            return taskbar, None
     caret_names = ('Show hidden icons', '显示隐藏的图标')
     # Explorer can expose its XAML notification button from the desktop UIA
     # root without making it a descendant of the taskbar's HWND element.
@@ -476,13 +723,10 @@ def tray_controls():
     return taskbar, chevron
 
 
-def tray_tooltip_at(coords, shell):
-    shell_pid = hwnd_pid(shell)
-    if not shell_pid:
-        return None
-    x, y = coords
+def _tray_script(x, y, shell_pid, shell):
     checks = ' '.join(f"if($name -ceq '{text}'){{'{label}'; return}}" for text, label in TRAY_LABELS.items())
-    script = f'''
+    labels = ','.join(f"'{name}'" for name in TRAY_LABELS)
+    return f'''
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $position=[System.Windows.Point]::new({x},{y})
 $walker=[Windows.Automation.TreeWalker]::RawViewWalker
@@ -494,15 +738,50 @@ while($node -and $node.Current.ProcessId -eq {shell_pid}){{
     }}
     $node=$walker.GetParent($node)
 }}
+# Some notification-area hosts return the XAML island rather than the icon.
+# Match an enabled exact-name child of the same Explorer root at that point.
+$root=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{shell})
+foreach($label in @({labels})){{
+    $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
+    foreach($icon in $root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)){{
+        $current=$icon.Current
+        if($current.ProcessId -ne {shell_pid} -or $current.IsOffscreen -or !$current.IsEnabled){{continue}}
+        if(!$current.BoundingRectangle.Contains($position)){{continue}}
+        $name=$current.Name
+        {checks}
+    }}
+}}
 '''
+
+
+def tray_tooltip_at(coords, shell):
+    shell_pid = hwnd_pid(shell)
+    if not shell_pid:
+        return None
+    x, y = coords
+    if _reader:
+        if root_hit(coords) != shell:
+            return None
+        label = _reader[1](target=_reader[0], tray=shell, owner=shell_pid, x=x, y=y)
+        if hwnd_pid(shell) != shell_pid or root_hit(coords) != shell:
+            return None
+        if not label:
+            print(json.dumps(dict(event='m5_tray_query', result='unmatched')), flush=True)
+        return label
+    script = _tray_script(x, y, shell_pid, shell)
     encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
     try:
         response = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                                   capture_output=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
+        print(json.dumps(dict(event='m5_tray_query', result='timeout')), flush=True)
         return None
     if response.returncode == 0:
-        return next((label for label in TRAY_LABELS.values() if response.stdout.strip() == label.encode('ascii')), None)
+        matched = next((label for label in TRAY_LABELS.values() if response.stdout.strip() == label.encode('ascii')), None)
+        if matched:
+            return matched
+    print(json.dumps(dict(event='m5_tray_query', result='error' if response.returncode else 'unmatched',
+                          code=response.returncode)), flush=True)
     return None
 
 
@@ -561,6 +840,9 @@ class OwnedPetCoversTray(AssertionError):
 def click_tray_icon(pid, *, right, controls=None):
     wait_for(lambda: tray_rect(pid), 'Owned Tauri tray icon not found')
     taskbar, chevron = controls if controls is not None else tray_controls()
+    if controls is not None:
+        reveal_taskbar(taskbar)
+    screen = tray_monitor(taskbar)
     overflow_class = 'TopLevelWindowForOverflowXamlIsland'
 
     def locate():
@@ -571,6 +853,8 @@ def click_tray_icon(pid, *, right, controls=None):
         if chevron and left <= chevron[0] < right and top <= chevron[1] < bottom:
             return None
         midpoint = ((left + right) // 2, (top + bottom) // 2)
+        if not (screen[0] <= midpoint[0] < screen[2] and screen[1] <= midpoint[1] < screen[3]):
+            return None
         hit = root_hit(midpoint)
         overflow = user.FindWindowW(overflow_class, None)
         if hit and hit in (taskbar, overflow) and hwnd_pid(hit) == hwnd_pid(taskbar):
@@ -634,15 +918,20 @@ class MenuBarInfo(ctypes.Structure):
                 ('submenu', w.HWND), ('flags', w.DWORD)]
 
 
-def menu_row(popup, index, name):
+def menu_row(popup, name):
     user.GetMenuBarInfo.argtypes = (w.HWND, w.LONG, w.LONG, ctypes.POINTER(MenuBarInfo))
     user.GetMenuStringW.argtypes = (w.HMENU, w.UINT, w.LPWSTR, ctypes.c_int, w.UINT)
     info = MenuBarInfo(size=ctypes.sizeof(MenuBarInfo))
-    # OBJID_CLIENT selects the displayed popup. GetMenuBarInfo indexes items from 1.
-    if not user.GetMenuBarInfo(popup, -4, index + 1, ctypes.byref(info)) or not info.menu:
+    # OBJID_CLIENT selects the displayed popup. Index zero describes the menu itself.
+    if not user.GetMenuBarInfo(popup, -4, 0, ctypes.byref(info)) or not info.menu:
         return None
+    user.GetMenuItemCount.argtypes = (w.HMENU,)
+    user.GetMenuItemCount.restype = ctypes.c_int
     label = ctypes.create_unicode_buffer(128)
-    if not user.GetMenuStringW(info.menu, index, label, len(label), 0x400) or label.value != name:
+    indices = [index for index in range(user.GetMenuItemCount(info.menu))
+               if user.GetMenuStringW(info.menu, index, label, len(label), 0x400)
+               and label.value == name]
+    if len(indices) != 1 or not user.GetMenuBarInfo(popup, -4, indices[0] + 1, ctypes.byref(info)):
         return None
     row = info.bounds
     if row.right <= row.left or row.bottom <= row.top:
@@ -684,7 +973,7 @@ def select_tray_item(pid, item, before_selection=None, *, controls=None):
                 f'current_rect={current_icon}, exact_label={labelled}'
             ) from error
     names = ('显示窗口', '隐藏窗口', '退出奶蛙')
-    coords = menu_row(popup, item, names[item])
+    coords = menu_row(popup, names[item])
     locator = 'win32_menu_label' if coords else 'accessible_menu_name'
     if not coords:
         coords = point(names[item], popup)
@@ -886,13 +1175,65 @@ def drag_title(hwnd, dx, dy):
     drag(x, y, dx, dy, title_window=hwnd)
 
 
-def resize_checks(hwnd):
+def sizing_loop(hwnd):
+    thread = user.GetWindowThreadProcessId(hwnd, None)
+    assert thread, 'Target thread missing during resize'
+    info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+    assert user.GetGUIThreadInfo(thread, ctypes.byref(info)), 'Cannot inspect target GUI thread'
+    if not info.flags & 0x02:
+        return False
+    assert info.move_size and (info.move_size == hwnd or user.GetAncestor(info.move_size, 2) == hwnd)
+    return True
+
+
+def native_resize_drag(hwnd, x, y, dx, dy, edge, moved):
+    """Wait for the owned move/size loop, not the speed of a WebView pointer handler."""
+    assert user.GetForegroundWindow() == hwnd
+    assert user.SetCursorPos(x, y)
+    pointer = w.POINT()
+    assert user.GetCursorPos(ctypes.byref(pointer)) and (pointer.x, pointer.y) == (x, y)
+    checkpoint()
+    assert root_hit((x, y)) == hwnd and user.GetForegroundWindow() == hwnd, 'Resize target changed'
+    before = rect(hwnd)
+    user.mouse_event(2, 0, 0, 0, OWNED_POINTER_TAG)
+    entered = False
+    try:
+        # An ordinary mouse drag can cross the system drag threshold before
+        # the WebView has dispatched startResizeDragging to the native loop.
+        assert user.SetCursorPos(x + dx // 4, y + dy // 4)
+        deadline = time.monotonic() + 3
+        while not sizing_loop(hwnd):
+            checkpoint()
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.02)
+        entered = True
+        for step in range(3, 9):
+            checkpoint()
+            assert user.GetForegroundWindow() == hwnd, 'Lost foreground during resize'
+            assert user.SetCursorPos(x + dx * step // 8, y + dy * step // 8)
+            time.sleep(0.04)
+        # Moving the cursor does not mean the target thread consumed WM_MOUSEMOVE.
+        # Observe its own geometry before release, then await the loop exit below.
+        wait_for(lambda: moved() or not sizing_loop(hwnd),
+                 f'{edge} did not track the drag while the button was held', timeout=3)
+    finally:
+        user.mouse_event(4, 0, 0, 0, OWNED_POINTER_TAG)
+        released = rect(hwnd)
+        wait_for(lambda: not sizing_loop(hwnd), f'{edge} drag did not end', timeout=3)
+        print(json.dumps(dict(event='m5_resize', edge=edge, entered=entered, before=before,
+                              released=released, after=rect(hwnd), target=(x, y))), flush=True)
+
+
+def resize_checks(hwnd, *, observe_resize=False):
     directions = (
         ('east', 1, 0), ('west', -1, 0), ('south', 0, 1), ('north', 0, -1),
         ('south-east', 1, 1), ('south-west', -1, 1),
         ('north-east', 1, -1), ('north-west', -1, -1),
     )
     for name, horizontal, vertical in directions:
+        if observe_resize:
+            wait_for(lambda: not sizing_loop(hwnd), 'Previous drag did not finish', timeout=3)
         left, top, right, bottom = before = rect(hwnd)
 
         def selected_edges_moved():
@@ -908,7 +1249,10 @@ def resize_checks(hwnd):
             hit = user.WindowFromPoint(w.POINT(x, y))
             if not hit or user.GetAncestor(hit, 2) != hwnd:
                 continue
-            drag(x, y, -32 * horizontal, -32 * vertical)
+            if observe_resize:
+                native_resize_drag(hwnd, x, y, -32 * horizontal, -32 * vertical, name, selected_edges_moved)
+            else:
+                drag(x, y, -32 * horizontal, -32 * vertical)
             if rect(hwnd) != before:
                 break
         wait_for(selected_edges_moved, f'{name} resize did not move the expected HWND edges', timeout=3)
@@ -963,14 +1307,15 @@ def minimize_restore_checks(hwnd, restore_from_tray=None, *, atomic=False):
     return tooltip
 
 
-def geometry_checks(hwnd, restore_from_tray=None, evidence=None, drag_offset=(18, 20), *, atomic=False):
+def geometry_checks(hwnd, restore_from_tray=None, evidence=None, drag_offset=(18, 20), *, atomic=False,
+                    observe_resize=False):
     maximize_restore_checks(hwnd, evidence, atomic=atomic)
     minimize_restore_checks(hwnd, restore_from_tray, atomic=atomic)
     wait_for(lambda: user.GetForegroundWindow() == hwnd, 'Restored window did not acquire focus')
     left, top, right, bottom = rect(hwnd)
     drag_title(hwnd, *drag_offset)
     wait_for(lambda: rect(hwnd)[:2] != (left, top), 'Titlebar drag did not move HWND')
-    resize_checks(hwnd)
+    resize_checks(hwnd, observe_resize=observe_resize)
 
 
 def minimum_size_check(hwnd):

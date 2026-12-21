@@ -1,6 +1,6 @@
 """Windows-local acceptance runner with persistent, queryable run identity."""
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout, suppress
 import ctypes
 from ctypes import wintypes as w
 from datetime import datetime, timezone
@@ -14,6 +14,8 @@ import shutil
 import sys
 from threading import Event, Lock, Thread
 import time
+import traceback
+import uuid
 
 from native_test_session import checkpoint, exclusive_native_desktop
 
@@ -23,17 +25,26 @@ BASELINE_EXE_SHA256 = 'c36d780629d748f998547aba64fe78b2927a2a99cceab830f4d471925
 LEGACY_CYCLES = {'legacy': 30, 'legacy-basic': 1}
 M4_TRAY_RECOVERY = 'm4-tray-recovery'
 M41_TRAY_RECOVERY = 'm41-tray-recovery'
+M5_NAV = 'm5-navigation-audit'
+M5_CAPTURES = {'m5-capture-pilot': 1, 'm5-capture-matrix': 30, 'm5-capture-combinations': 3}
+M5_EXPECTED_PAIRS = [
+    (51226, 2, 'full'), (51226, 0, 'cancel'), (51226, 1, 'region'),
+    (51227, 2, 'region'), (51227, 1, 'cancel'), (51227, 0, 'full'),
+    (51230, 1, 'cancel'), (51230, 2, 'region'), (51230, 0, 'full'),
+]
+M5_SHORTCUTS = {'m5-shortcut-pilot': 1, 'm5-shortcut-matrix': 10}
 TRAY_RECOVERY_ROUNDS = {M4_TRAY_RECOVERY: 5, M41_TRAY_RECOVERY: 10}
 AI_SUITES = ('ai-probe', 'ai-soak', 'ai-production', 'm3-probe', 'm3-soak', 'm3-production', 'm3-visual',
-             'm3-dom-soak', 'm4-production', 'm41-production', 'm41-picker', 'm41-workspace', 'm41-workspace-soak', *TRAY_RECOVERY_ROUNDS)
+             'm3-dom-soak', 'm4-production', 'm41-production', 'm41-picker', 'm41-workspace', 'm41-workspace-soak', 'm5-production', M5_NAV, *M5_CAPTURES, *M5_SHORTCUTS, *TRAY_RECOVERY_ROUNDS)
 EXIT_MATRICES = ('exit-a', 'exit-b', 'exit-c')
 EXCEPTIONAL_EXITS = {'exit-crash': 'crash-host', 'exit-stream': 'during-stream',
                      'exit-stream-held': 'during-stream'}
 INTERACTION_ACTIONS = {'wake', 'theme', 'pet_visibility', 'stream', 'drag',
                        'scroll_chat', 'tray_restore', 'pet_reconnect', 'new_chat'}
-M3_WINDOWS = ('m3-windows', 'm3-focus-preview')
+M3_WINDOWS = ('m3-windows', 'm3-focus-preview', 'm5-windows')
 SCENARIOS = ('pulse', 'smoke', 'windows', *M3_WINDOWS, 'interaction', 'navigation', *LEGACY_CYCLES, *EXIT_MATRICES, *EXCEPTIONAL_EXITS, *AI_SUITES)
 PROGRESS_EVENTS = {
+    'm5_reader_ready', 'm5_system_verified', 'uia_query_error', 'tray_auto_reveal', 'm5_policy_reset', 'm5_policy_file', 'm5_resize', 'm5_tray_query',
     'preflight', 'startup', 'navigation_verified', 'window_round_start', 'window_round_pass', 'window_combination_step',
     'window_combination_pass', 'interaction_step', 'interaction', 'resource_sample', 'soak_complete',
     'pet_reconnected', 'failed', 'failure_lifecycle', 'failure_capture_error', 'failure_cleanup_error',
@@ -42,6 +53,7 @@ PROGRESS_EVENTS = {
     'tray_pet_occlusion', 'tray_pet_hidden_for_quit', 'tray_recovery_round', 'tray_restore_result',
     'ai_ready', 'ai_result', 'ai_pet', 'ai_focus', 'ai_iteration', 'ai_soak', 'ai_exit', 'ai_exit_timeout', 'ai_production_boundary',
     'm3_sidebar_check', 'm3_shell', 'm3_dom_verified', 'm41_step', 'm41_workspace', 'm41_restart', 'm41_picker', 'm41_dialog_edits', 'm41_history_controls', 'm41_soak_input', 'm41_seeded', 'm41_soak_navigation', 'm41_soak_setup',
+    'm5_shortcut_conflict', 'm5_shortcut_cycle', 'm5_shortcut_restore', 'm5_shortcut_duplicate', 'm5_shortcut_restart', 'm5_capture_step', 'm5_capture_round', 'm5_capture_soak_step', 'm5_capture_soak_done', 'm5_interaction_step', 'm5_nav_action', 'm5_nav_round', 'm5_nav_drift', 'm5_nav_pointer', 'm5_nav_calibration', 'm5_nav_interference',
     'legacy_tray_popup', 'legacy_hotkey_state', 'focus_fixture', 'titlebar_activation', 'window_focus_preview', 'pulse',
 }
 
@@ -80,7 +92,16 @@ def tracked_identity(pid, creation, observed):
 
 
 def atomic_json(path, value):
-    temp = path.with_name('.' + path.name + '.tmp')
+    temp = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        write_and_replace(temp, path, value)
+    except Exception:
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise
+
+
+def write_and_replace(temp, path, value):
     with temp.open('w', encoding='utf-8') as writing:
         json.dump(value, writing, ensure_ascii=True, sort_keys=True)
         writing.write('\n')
@@ -96,12 +117,15 @@ def atomic_json(path, value):
             time.sleep(0.025)
 
 
-def mirror_progress(source, target):
+def mirror_progress(source, target, journal_lock=None):
     """Copy structured state after it is durable on the guest volume."""
     target.mkdir(parents=True, exist_ok=True)
     for name in ('status.json', 'result.json'):
         try:
-            record = json.loads((source / name).read_text(encoding='utf-8'))
+            # Only the local read shares the writer's lock. Windows readers
+            # can block replacement. Never hold it across a Mac share operation.
+            with journal_lock if journal_lock is not None else nullcontext():
+                record = json.loads((source / name).read_text(encoding='utf-8'))
         except FileNotFoundError:
             return False
         if record.get('id') != source.name:
@@ -120,7 +144,12 @@ def mirror_progress(source, target):
                  'm41-rename.png', 'm41-edit.png', 'm41-regenerate.png', 'm41-attachment-detail.png',
                  'm41-attachment-confirm.png', 'm41-attachment-image.png', 'm41-attachment-rejected.png',
                  'm41-avatar-crop.png', 'm41-dark-settings.png', 'm41-dark-chat.png', 'm41-restored.png',
-                 'm41-pet-status.png', 'm41-compact.png', 'm41-delete-message.png', 'm41-delete-conversation.png'):
+                 'm41-pet-status.png', 'm41-compact.png', 'm41-delete-message.png', 'm41-delete-conversation.png',
+                 'm5-synthetic-overlay.png', 'm5-selected-region.png', 'm5-region-preview.png', 'm5-full-preview.png',
+                 'm5-shortcuts.png', 'm5-shortcut-conflict.png', 'm5-window-settings.png',
+                 'm5-assistant.png', 'm5-quiz.png', 'm5-privacy.png', 'm5-cancelled.png',
+                 'm5-pet-before.png', 'm5-pet-after.png', 'm5-window-dark.png',
+                 'native-maximized.png', 'native-restored.png'):
         image = source / 'captures' / name
         if image.is_file() and image.stat().st_size <= 8 * 1024 * 1024:
             stash = target / ('.' + name + '.tmp')
@@ -143,7 +172,8 @@ class Journal:
 
     def finish(self, **fields):
         self.update(**fields, finished=timestamp())
-        atomic_json(self.root / 'result.json', self.data)
+        with self.lock:
+            atomic_json(self.root / 'result.json', self.data)
 
 
 def process_identity(pid):
@@ -215,8 +245,16 @@ def planned_suite(root, suite, modern, legacy):
         return tools / 'native-smoke.py', [modern, root / 'captures']
     if suite in AI_SUITES:
         options = ['--minutes', '30'] if suite in ('ai-soak', 'm3-soak', 'm41-workspace-soak') else []
-        if suite.startswith(('m3-', 'm4-', 'm41-')):
+        if suite.startswith(('m3-', 'm4-', 'm41-', 'm5-')):
             options.append('--m3')
+        if suite in M5_SHORTCUTS:
+            options += ['--shortcut-rounds', str(M5_SHORTCUTS[suite])]
+        if suite in M5_CAPTURES:
+            options += ['--capture-rounds', str(M5_CAPTURES[suite])]
+        if suite == 'm5-production':
+            options.append('--m5-system')
+        if suite == M5_NAV:
+            options += ['--navigation-rounds', '20']
         if suite in TRAY_RECOVERY_ROUNDS:
             options += ['--tray-recovery-rounds', str(TRAY_RECOVERY_ROUNDS[suite])]
         if suite == M41_TRAY_RECOVERY:
@@ -229,14 +267,16 @@ def planned_suite(root, suite, modern, legacy):
             options.append('--workspace')
         if suite == 'm41-picker':
             options += ['--production', '--picker-probe', '--pet']
-        if suite in ('ai-production', 'm3-production', 'm4-production', 'm41-production'):
+        if suite in ('ai-production', 'm3-production', 'm4-production', 'm41-production', 'm5-production'):
             options += ['--production', '--pet']
         return tools / 'native-ai.py', [modern, root / 'captures', *options]
     args = [modern, root / 'captures', '--group']
-    if suite in ('windows', 'm3-windows'):
+    if suite in ('windows', 'm3-windows', 'm5-windows'):
         args += ['A', '--window-rounds', '20']
-        if suite == 'm3-windows':
+        if suite in ('m3-windows', 'm5-windows'):
             args.append('--m3')
+        if suite == 'm5-windows':
+            args.append('--m5-guard')
     elif suite == 'm3-focus-preview':
         args += ['A', '--m3', '--focus-preview']
     elif suite == 'interaction':
@@ -268,6 +308,19 @@ class ProbeLog:
         self.exit_mode = None
         self.exit_clean = False
         self.ai_iterations = {}
+        self.m5_nav_rounds = []
+        self.m5_capture_rounds = {}
+        self.m5_capture_pairs = []
+        self.m5_window_actions = []
+        self.m5_pressure_rounds = set()
+        self.m5_soak_seconds = 0
+        self.m5_interactions = set()
+        self.m5_conflicts = []
+        self.m5_cycles = []
+        self.m5_nav_drift = False
+        self.m5_pointer_calibrated = False
+        self.m5_external_input = False
+        self.m5_policy_rounds = []
 
     def write_event(self, data):
         with (self.journal.root / 'events.jsonl').open('a', encoding='utf-8') as evidence:
@@ -317,7 +370,7 @@ class ProbeLog:
             if type(value) in (int, float):
                 evidence[key] = value
         action = data.get('step')
-        if name == 'interaction_step' and isinstance(action, str) and action in INTERACTION_ACTIONS:
+        if isinstance(action, str) and (name == 'm5_capture_step' or (name == 'interaction_step' and action in INTERACTION_ACTIONS)):
             evidence['action'] = action
         scene = data.get('scene')
         if name == 'm41_step' and isinstance(scene, str) and re.fullmatch(r'[a-z-]{1,32}', scene):
@@ -356,6 +409,45 @@ class ProbeLog:
             self.tray_recovery_rounds.append(iteration if type(iteration) is int and restored and branded else None)
             if data.get('recovery_before_restore') is True:
                 self.tray_recovered_rounds.append(iteration)
+        elif name == 'm5_shortcut_duplicate' and data.get('windows_unchanged') is True:
+            self.markers.add(name)
+        elif name == 'm5_shortcut_restart' and all(data.get(key) is True for key in ('persisted', 'released', 'clean')):
+            self.markers.add(name)
+        elif name == 'm5_shortcut_conflict' and data.get('windows_rollback') is True:
+            self.m5_conflicts.append(data.get('iteration'))
+        elif name == 'm5_shortcut_cycle':
+            self.m5_cycles.append(data.get('iteration'))
+        elif name == 'm5_shortcut_restore' and data.get('disabled') is True and data.get('default_registered') is True:
+            self.markers.add(name)
+        elif name == 'm5_system_verified' and all(data.get(key) is True for key in ('modes', 'topmost', 'compact')):
+            self.markers.add(name)
+        elif name == 'm5_capture_soak_done':
+            self.m5_soak_seconds = data.get('elapsed_seconds', 0)
+        elif name == 'm5_capture_soak_step':
+            iteration = data.get('iteration')
+            if type(iteration) is int and data.get('dpi') == 192 and data.get('pet_restored') is True:
+                self.m5_pressure_rounds.add(iteration)
+        elif name == 'm5_interaction_step':
+            self.m5_interactions.add(data.get('action'))
+            if data.get('action') != 'resources':
+                self.m5_window_actions.append(data.get('action'))
+        elif name == 'm5_capture_round':
+            case = data.get('case')
+            self.m5_capture_pairs.append((data.get('seed'), data.get('operation'), case))
+            if case in ('region', 'full', 'cancel') and data.get('dpi') == 192 and data.get('pet_restored') is True:
+                self.m5_capture_rounds.setdefault(case, []).append(data.get('iteration'))
+        elif name == 'm5_nav_drift':
+            self.m5_nav_drift = True
+        elif name == 'm5_nav_calibration':
+            self.m5_pointer_calibrated = data.get('under_test') is True and data.get('tagged') is True
+        elif name == 'm5_nav_interference':
+            if self.m5_pointer_calibrated and data.get('origin') == 'unmarked' and data.get('foreground_owned') is True:
+                self.m5_external_input = True
+        elif name == 'm5_policy_reset' and data.get('passive_reapplied') is True and data.get('active_restored') is True:
+            self.m5_policy_rounds.append(data.get('iteration'))
+        elif name == 'm5_nav_round':
+            self.m5_nav_rounds.append(data.get('iteration') if data.get('theme_matches') is True
+                                      and data.get('route_matches') is True else None)
         elif name == 'ai_iteration':
             self.ai_iterations[data.get('iteration')] = data.get('case')
         elif name == 'ai_soak':
@@ -376,6 +468,34 @@ class ProbeLog:
         self.journal.update(step=name, recent=self.recent)
 
     def verified(self, suite):
+        if suite == 'm5-production':
+            return (self.markers >= {'ai_ready', 'ai_pet', 'ai_production_boundary', 'ai_exit', 'm5_system_verified'}
+                    and self.m5_capture_rounds == {'region': [1], 'full': [1], 'cancel': [1]})
+        if suite in M5_SHORTCUTS:
+            count = M5_SHORTCUTS[suite]
+            if count == 10 and not {'m5_shortcut_duplicate', 'm5_shortcut_restart'} <= self.markers:
+                return False
+            return (self.markers >= {'ai_ready', 'ai_pet', 'ai_exit', 'm5_shortcut_restore'}
+                    and self.m5_conflicts == list(range(1, count + 1))
+                    and self.m5_cycles == list(range(1, (30 if count == 10 else 1) + 1)))
+        if suite in M5_CAPTURES:
+            counts = {1: (1, 1, 1), 3: (3, 3, 3), 30: (30, 10, 20)}[M5_CAPTURES[suite]]
+            if suite == 'm5-capture-combinations':
+                expected = [('shortcut', 'compact', 'tray')[op] for _, op, _ in M5_EXPECTED_PAIRS]
+                if (self.m5_capture_pairs != M5_EXPECTED_PAIRS or self.m5_window_actions != expected
+                        or not self.m5_pointer_calibrated or self.m5_external_input):
+                    return False
+            actions = {'shortcut', 'compact', 'tray', 'pet_visibility', 'appearance', 'chat'}
+            if M5_CAPTURES[suite] == 30 and (self.m5_soak_seconds < 1800
+                    or len(self.m5_pressure_rounds) < 40 or not actions <= self.m5_interactions):
+                return False
+            return self.markers >= {'ai_ready', 'ai_pet', 'ai_exit'} and all(
+                self.m5_capture_rounds.get(case) == list(range(1, count + 1))
+                for case, count in zip(('region', 'full', 'cancel'), counts))
+        if suite == M5_NAV:
+            return (not self.m5_nav_drift and not self.m5_external_input
+                    and self.m5_nav_rounds == list(range(1, 21))
+                    and self.markers >= {'ai_ready', 'ai_pet', 'ai_exit'})
         if suite in TRAY_RECOVERY_ROUNDS:
             rounds = TRAY_RECOVERY_ROUNDS[suite]
             return (self.markers >= {'ai_ready', 'ai_pet', 'ai_recovery', 'ai_exit'}
@@ -415,7 +535,10 @@ class ProbeLog:
             return self.markers >= {'legacy_cycles_' + str(LEGACY_CYCLES[suite]), 'legacy_exit'}
         if suite == 'smoke':
             return 'smoke_exit' in self.markers
-        if suite in ('windows', 'm3-windows') and (
+        if suite == 'm5-windows' and (not self.m5_pointer_calibrated or self.m5_external_input
+                                      or self.m5_policy_rounds != list(range(1, 21))):
+            return False
+        if suite in ('windows', 'm3-windows', 'm5-windows') and (
                 self.iterations != set(range(1, 21)) or self.combinations != {1, 2, 3}):
             return False
         if suite == 'interaction' and self.soak_seconds < 1800:
@@ -454,9 +577,21 @@ def diagnostic_bundle(root, normal, worker, journal):
     return runtime
 
 
+def check_m5_input(facts, blockers):
+    # Reject busy shared sessions before creating an HWND or sending input.
+    # A quiet interval alone cannot prove ownership. Keep the in-run guards.
+    age = facts.get('input_age_ms')
+    if type(age) is not int or not 0 <= age < 0x80000000:
+        blockers.append('input_activity_unknown')
+    elif age < 10000:
+        blockers.append('recent_session_input')
+
+
 def run_suite(root, args, journal):
     if args.suite != 'pulse':
         facts, blockers = desktop_preflight(root)
+        if args.suite.startswith('m5-'):
+            check_m5_input(facts, blockers)
         journal.update(state='preflight', step='desktop', preflight=facts, blockers=blockers)
         if blockers:
             return 'environment_blocked', None, False
@@ -513,11 +648,24 @@ def run_suite(root, args, journal):
                     code = result.code if isinstance(result.code, int) else int(result.code is not None)
                 except (AssertionError, RuntimeError, OSError) as error:
                     reason = transferable_reason(str(error)) if isinstance(error, AssertionError) else None
-                    journal.update(probe_exception=type(error).__name__, probe_failure=reason)
+                    journal.update(probe_exception=type(error).__name__, probe_failure=reason,
+                                   **failure_sites(error))
                     code = 1
         finally:
             sys.argv = original
+    if args.suite.startswith('m5-') and log.m5_external_input:
+        journal.update(blockers=['external_input_to_owned_test_window'])
+        return 'environment_blocked', code, False
     return 'completed', code, log.verified(args.suite)
+
+
+def failure_sites(error):
+    # Do not export traceback source lines, file paths, commands or arguments.
+    allowed = {'guest_acceptance.py', 'native-ai.py', 'native-m5.py', 'native-stability.py',
+               'native-smoke.py', 'native-perf.py', 'native_test_session.py', 'native-workspace.py'}
+    sites = [[Path(frame.filename).name, frame.name, frame.lineno]
+             for frame in traceback.extract_tb(error.__traceback__) if Path(frame.filename).name in allowed]
+    return dict(failure_sites=sites, failure_code=getattr(error, 'winerror', None) or getattr(error, 'errno', None))
 
 
 def execute(root, args):
@@ -545,14 +693,14 @@ def execute(root, args):
             target = run_path(args.mirror, root.name)
             while True:
                 try:
-                    if mirror_progress(root, target):
+                    if mirror_progress(root, target, journal.lock):
                         return
                 except OSError:
                     # A disconnected host share cannot stop guest tests.
                     pass
                 if published.wait(3):
                     try:
-                        mirror_progress(root, target)
+                        mirror_progress(root, target, journal.lock)
                     except OSError:
                         pass
                     return
@@ -565,7 +713,7 @@ def execute(root, args):
         except KeyboardInterrupt:
             state, code, verified = 'stopped', None, False
         except Exception as error:
-            journal.update(runner_exception=type(error).__name__)
+            journal.update(runner_exception=type(error).__name__, **failure_sites(error))
             state, code, verified = 'runner_error', None, False
         finally:
             finish.set()

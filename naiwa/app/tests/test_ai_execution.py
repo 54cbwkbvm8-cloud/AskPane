@@ -42,6 +42,34 @@ class ExecutionContract(unittest.TestCase):
             finally:
                 thread.join(6)
 
+    def test_held_fixture_preserves_cancellation_past_the_provider_read_timeout(self):
+        with synthetic_http("held_stream") as (url, _, _):
+            execution = ProviderExecution(create_chat_provider("api"), request(url, timeout=1))
+            first = Event()
+            finished = Event()
+            terminal = []
+            chunks = []
+
+            def on_chunk(text):
+                chunks.append(text)
+                first.set()
+
+            def produce():
+                terminal.append(execution.run(on_chunk))
+                finished.set()
+
+            thread = Thread(target=produce)
+            thread.start()
+            try:
+                self.assertTrue(first.wait(3))
+                self.assertFalse(finished.wait(1.2), "The stream must outlive one read timeout")
+            finally:
+                execution.stop()
+                thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(chunks, [ANSWER[:6]])
+            self.assertEqual((terminal[0].status, terminal[0].answer), ("cancelled", ANSWER[:6]))
+
     def test_timeout_and_authentication_have_distinct_terminal_codes(self):
         for mode, expected in (("first_wait", ("timed_out", "read_timeout")),
                                (401, ("failed", "api_key_invalid"))):

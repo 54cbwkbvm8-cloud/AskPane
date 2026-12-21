@@ -11,6 +11,21 @@ class AcceptanceStopped(KeyboardInterrupt):
     """Cooperative stop request for the currently scoped test."""
 
 
+def exposed_taskbar_edge(monitor, taskbar):
+    """Physical point on the remaining strip of an auto-hidden shell bar."""
+    x0, y0, x1, y1 = monitor
+    left, top, right, bottom = taskbar
+    a, b, c, d = max(x0, left), max(y0, top), min(x1, right), min(y1, bottom)
+    if a >= c or b >= d:
+        return None
+    if right - left >= bottom - top:
+        if (d - b) * 2 < bottom - top:
+            return ((a+c)//2, d-1 if bottom > y1 else b)
+    elif (c - a) * 2 < right - left:
+        return (c-1 if right > x1 else a, (b+d)//2)
+    return None
+
+
 def checkpoint():
     marker = os.environ.get('NAIWA_ACCEPTANCE_STOP_FILE')
     if marker and Path(marker).is_file():

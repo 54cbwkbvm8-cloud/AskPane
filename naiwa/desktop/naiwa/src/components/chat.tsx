@@ -33,9 +33,9 @@ export function StreamingIndicator() {
   return <span className="streaming-indicator" role="status">正在生成<span aria-hidden="true">…</span></span>
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions }: { message: Message; streaming: boolean; actions?: Actions }) {
+export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions, avatar }: { avatar?: string | null; message: Message; streaming: boolean; actions?: Actions }) {
   return <article className="message assistant" aria-label="奶蛙助手">
-    <Avatar /><div className="answer">
+    <Avatar src={avatar ?? undefined} /><div className="answer">
       <div className="message-byline"><strong>奶蛙助手</strong>{streaming && message.body && <StreamingIndicator />}</div>
       <div className="bubble">
         {message.body ? <Suspense fallback={<div className="message-fallback">{message.body}</div>}><Markdown text={message.body} /></Suspense> : streaming ? <ThinkingIndicator /> : null}
@@ -48,10 +48,10 @@ export const AssistantMessage = memo(function AssistantMessage({ message, stream
   </article>
 })
 
-export const ChatMessage = memo(function ChatMessage({ message, streaming = false, userAvatar, onEdit, onRegenerate, onRemove }: { message: Message; streaming?: boolean; userAvatar?: string | null; onEdit?: (id: number) => void; onRegenerate?: (id: number) => void; onRemove?: (id: number) => void }) {
+export const ChatMessage = memo(function ChatMessage({ message, streaming = false, assistantAvatar, userAvatar, onEdit, onRegenerate, onRemove }: { message: Message; streaming?: boolean; assistantAvatar?: string | null; userAvatar?: string | null; onEdit?: (id: number) => void; onRegenerate?: (id: number) => void; onRemove?: (id: number) => void }) {
   const remove = onRemove && (() => onRemove(message.id))
   return message.author === 'assistant'
-    ? <AssistantMessage message={message} streaming={streaming} actions={{ remove, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
+    ? <AssistantMessage avatar={assistantAvatar} message={message} streaming={streaming} actions={{ remove, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
     : <UserMessage message={message} avatar={userAvatar} actions={{ remove, edit: onEdit && (() => onEdit(message.id)) }} />
 })
 
@@ -66,7 +66,7 @@ export function AttachmentChip({ name, error, onRemove, onDetails, detail }: { n
 }
 
 export function ScreenshotPreview({ src, onRemove }: { src: string; onRemove?: () => void }) {
-  return <figure className="screenshot-preview"><img src={src} alt="待发送的截图" />
+  return <figure className="screenshot-preview"><img src={src} alt="本地截图预览" />
     {onRemove && <IconButton aria-label="移除截图" onClick={onRemove}><Icon name="close" /></IconButton>}
   </figure>
 }
@@ -88,7 +88,9 @@ type ComposerProps = {
   onSend: (event: FormEvent) => void
   onStop: () => void
   onIntent?: () => void
+  onVoice?: () => void
   onAttachments?: () => void
+  onCapture?: () => void
   hasAttachments?: boolean
   editor?: Ref<HTMLTextAreaElement>
   children?: ReactNode
@@ -99,7 +101,7 @@ function PendingTool({ label, icon }: { label: string; icon: IconName }) {
   return <Tooltip text={`${label} · 尚未接入`}><span className="composer-tool" tabIndex={0} aria-label={`${label}，尚未接入`} role="button" aria-disabled="true"><Icon name={icon} /></span></Tooltip>
 }
 
-export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onAttachments, hasAttachments, editor, children, model }: ComposerProps) {
+export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children, model }: ComposerProps) {
   const form = useRef<HTMLFormElement>(null)
   const composing = useRef(false)
   useLayoutEffect(() => {
@@ -135,7 +137,9 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
     <div className="composer-toolbar">
       <div className="composer-tools">
         {onAttachments ? <Tooltip text="添加附件"><IconButton type="button" aria-label="添加附件" disabled={busy} onClick={onAttachments}><Icon name="paperclip" /></IconButton></Tooltip>
-          : <PendingTool label="附件" icon="paperclip" />}<PendingTool label="截图" icon="capture" /><PendingTool label="语音" icon="mic" />
+          : <PendingTool label="附件" icon="paperclip" />}
+        {onCapture ? <Tooltip text="屏幕截图"><IconButton type="button" aria-label="屏幕截图" disabled={busy} onClick={onCapture}><Icon name="capture" /></IconButton></Tooltip>
+          : <PendingTool label="截图" icon="capture" />}{onVoice ? <Tooltip text="语音输入"><IconButton type="button" aria-label="语音输入" disabled={busy} onClick={onVoice}><Icon name="mic" /></IconButton></Tooltip> : <PendingTool label="语音" icon="mic" />}
         {model && <span className="composer-model" title={model}>{model}</span>}
       </div>
       {busy || stopping ? <StopGeneratingButton stopping={stopping} onStop={onStop} />

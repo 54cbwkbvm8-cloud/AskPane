@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+import base64
 import json
 import struct
 import sys
@@ -117,6 +118,9 @@ def _history(value: object) -> bool:
 
 def _attached_files(frame: dict) -> bool:
     fields = {"session", "text", "history"}
+    if "pictureBytes" in frame:
+        return (_fields(frame, fields | {"pictureBytes"}) and
+                type(frame["pictureBytes"]) is int and 33 <= frame["pictureBytes"] <= 8 * 1024 * 1024)
     if _fields(frame, fields):
         return True
     if not _fields(frame, fields | {"attachments"}):
@@ -167,11 +171,11 @@ class AIService:
         kind = frame.get("kind")
         if kind == "shutdown" and _fields(frame, set()):
             reply("closed", id=request_id)
-        elif (kind == "save_key" and self.write_key and _fields(frame, {"key"})
+        elif (kind == "save_key" and self.write_key and (_fields(frame, {"key"}) or _fields(frame, {"key", "target"}))
               and _text(frame["key"], KEY_LIMIT)):
-            self._save_key(reply, request_id, frame.pop("key").strip())
-        elif kind == "delete_key" and self.delete_key and _fields(frame, set()):
-            self._delete_key(reply, request_id)
+            self._save_key(reply, request_id, frame.pop("key").strip(), frame.get("target"))
+        elif kind == "delete_key" and self.delete_key and (_fields(frame, set()) or _fields(frame, {"target"})):
+            self._delete_key(reply, request_id, frame.get("target"))
         elif self.settings is not None and (
             (kind in ("settings_get", "settings_reset") and _fields(frame, set()))
             or (kind == "settings_update" and _fields(frame, {"settings"}))
@@ -199,32 +203,56 @@ class AIService:
     def _credential(self, config: AppConfig) -> str | None:
         if self.settings is not None:
             require_official_origin(config)
-        key = self.read_key()
+        if config.compatible_origin:
+            if not self.settings:
+                raise CredentialError("no bound credential store")
+            key = self.settings.credential(config.compatible_origin).load()
+        else:
+            key = self.read_key()
         if key is not None and not _valid_key(key):
             raise CredentialError("invalid stored API key")
         return key
 
-    def _save_key(self, reply: Callable, request_id: int, key: str) -> None:
+    def _has_key(self, origin: str | None) -> bool:
+        if origin:
+            return bool(self.settings and self.settings.credential(origin).path.is_file())
+        return self.key_exists()
+
+    def _save_key(self, reply: Callable, request_id: int, key: str, target=None) -> None:
         if not _valid_key(key):
             reply("rejected", id=request_id, code="bad_input")
             return
         if self.settings is not None:
             try:
-                self._configuration()
+                config, _ = self._configuration()
+                if target != config.compatible_origin:
+                    raise ValueError("target changed")
             except (ValueError, OSError, RuntimeError):
                 reply("rejected", id=request_id, code="config_error")
                 return
         try:
-            self.write_key(key)
-        except (CredentialError, UnsupportedPlatformError, OSError):
+            if target and self.settings:
+                self.settings.credential(target).save(key)
+            elif target is None:
+                self.write_key(key)
+            else:
+                raise CredentialError("target changed")
+        except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
             reply("rejected", id=request_id, code="credential_error")
         else:
             reply("saved", id=request_id)
 
-    def _delete_key(self, reply: Callable, request_id: int) -> None:
+    def _delete_key(self, reply: Callable, request_id: int, target=None) -> None:
         try:
-            self.delete_key()
-        except (CredentialError, UnsupportedPlatformError, OSError):
+            if self.settings and target != self.settings.read().settings.compatible_origin:
+                raise CredentialError("target changed")
+            if target and self.settings:
+                self.settings.credential(target).delete()
+            elif target is None:
+                self.delete_key()
+            else:
+                raise CredentialError("target changed")
+        except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
             reply("rejected", id=request_id, code="credential_error")
         else:
             reply("deleted", id=request_id)
@@ -236,13 +264,13 @@ class AIService:
             reply("rejected", id=request_id, code="bad_input")
             return
         try:
-            credential = "configured" if self.key_exists() else "missing"
             if kind == "settings_get":
                 snapshot = self.settings.read()
                 settings, source = snapshot.settings, snapshot.source
             else:
                 self.settings.write(updated)
                 settings, source = updated, "saved"
+            credential = "configured" if self._has_key(settings.compatible_origin) else "missing"
             data = {**settings.document(), "source": source, "credential": credential}
         except (OSError, RuntimeError):
             reply("rejected", id=request_id, code="config_error")
@@ -254,11 +282,12 @@ class AIService:
             config, _ = self._configuration()
             provider = create_chat_provider(config.access_method)
             reply("ready", id=request_id, data={
-                "credential": "configured" if self.key_exists() else "missing",
+                "credential": "configured" if self._has_key(config.compatible_origin) else "missing",
                 "model": config.model,
                 "mode": config.work_mode,
                 "streaming": provider.capabilities.streaming,
-                "images": provider.capabilities.images and provider.image_support_error(config.model) is None,
+                **({"compatible_origin": config.compatible_origin} if config.compatible_origin else {}),
+                "images": not config.compatible_origin and provider.capabilities.images and provider.image_support_error(config.model) is None,
                 "timeout_seconds": config.timeout_seconds,
             })
         except (ValueError, OSError, RuntimeError):
@@ -282,7 +311,7 @@ class AIService:
             reply("rejected", id=request_id, code="credential_missing")
             return
 
-        probe = replace(config, timeout_seconds=min(config.timeout_seconds, TEST_TIMEOUT))
+        probe = replace(config, thinking=False, timeout_seconds=min(config.timeout_seconds, TEST_TIMEOUT))
         request = ChatRequest(probe, key, [{"role": "user", "content": "Reply with OK."}], max_tokens=1)
         received = 0
 
@@ -313,7 +342,7 @@ class AIService:
         pricing_date = None
         try:
             config, _ = self._configuration()
-            value = estimate_input_cost(info.token_estimate, config.model)
+            value = None if config.compatible_origin else estimate_input_cost(info.token_estimate, config.model)
             if value is not None:
                 cost = value.cost_cny
                 pricing_date = load_pricing().get("read_date")
@@ -329,6 +358,21 @@ class AIService:
     def _start(self, source: BinaryIO, reply: Callable, frame: dict) -> None:
         identity = {"id": frame["id"], "session": frame["session"]}
         reply("accepted", **identity)
+        # Read the entire bounded Rust-generated PNG before starting the control reader.
+        # Never parse an arbitrary path or fetch a URL from a client frame.
+        picture = None
+        if "pictureBytes" in frame:
+            try:
+                picture = _read_exact(source, frame["pictureBytes"])
+            except (BadFrame, EOFError, OSError):
+                reply("failed", **identity, code="bad_input")
+                return
+            width, height = struct.unpack(">II", picture[16:24])
+            if (not picture.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                    or not picture.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+                    or not 0 < width * height <= 3840 * 2160 or max(width, height) > 8192):
+                reply("failed", **identity, code="bad_input")
+                return
         try:
             config, custom_prompt = self._configuration()
             provider = create_chat_provider(config.access_method)
@@ -346,6 +390,9 @@ class AIService:
             reply("failed", **identity, code="credential_missing")
             return
 
+        if picture and (config.compatible_origin or not provider.capabilities.images or provider.image_support_error(config.model)):
+            reply("failed", **identity, code="unsupported_model")
+            return
         invalid_control = Event()
         cancelled = Event()
         execution = None
@@ -392,6 +439,10 @@ class AIService:
         system_prompt = custom_prompt if custom_prompt is not None else (SYSTEM_PROMPT if quiz else ASSISTANT_SYSTEM_PROMPT)
         context = [{"role": "system", "content": system_prompt},
                    *frame["history"], {"role": "user", "content": question}]
+        if picture:
+            url = "data:image/png;base64," + base64.b64encode(picture).decode("ascii")
+            context[-1]["content"] = [{"type": "text", "text": question},
+                                      {"type": "image_url", "image_url": {"url": url}}]
         context = apply_persona(context, config.persona, "quiz" if quiz else "assistant")
         execution = ProviderExecution(provider, ChatRequest(config, key, context))
         if cancelled.is_set():

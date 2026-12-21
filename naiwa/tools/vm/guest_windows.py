@@ -5,6 +5,21 @@ import os
 import time
 
 
+class LastInputInfo(ctypes.Structure):
+    _fields_ = [('size', w.UINT), ('tick', w.DWORD)]
+
+
+def input_age_ms(user, kernel):
+    """Ask the calling session for the latest input timestamp only."""
+    info = LastInputInfo(size=ctypes.sizeof(LastInputInfo))
+    user.GetLastInputInfo.argtypes = (ctypes.POINTER(LastInputInfo),)
+    kernel.GetTickCount.restype = w.DWORD
+    if not user.GetLastInputInfo(ctypes.byref(info)):
+        return None
+    delta = (kernel.GetTickCount() - info.tick) & 0xffffffff
+    return delta if delta < 0x80000000 else None
+
+
 def session_id(pid=None):
     session = w.DWORD()
     if not ctypes.windll.kernel32.ProcessIdToSessionId(pid if pid is not None else os.getpid(),
@@ -134,6 +149,7 @@ def inspect_desktop():
     user, kernel = ctypes.windll.user32, ctypes.windll.kernel32
     facts = window_facts(user)
     facts.update(session_id=session_id(), default_input_desktop=input_desktop_default(user),
+                 input_age_ms=input_age_ms(user, kernel),
                  guest_cpu_percent=system_load(kernel))
     facts['product_processes'] = existing_product_processes(kernel, facts['session_id'])
     memory = MemoryStatus(length=ctypes.sizeof(MemoryStatus))

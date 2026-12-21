@@ -124,6 +124,9 @@ class AppConfig:
     control_emphasis: str = "更轻"
     compact_mode: bool = DEFAULT_COMPACT_MODE
     base_url: str = DEFAULT_BASE_URL
+    # Runtime only. Legacy JSON never grants access to another destination.
+    compatible_origin: str | None = None
+    thinking: bool = False
     model: str = DEFAULT_MODEL
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     window_geometry: WindowGeometry | None = None

@@ -10,6 +10,8 @@ from typing import Literal
 import unicodedata
 
 from ..config import AppConfig, ConfigError, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECONDS, load_config
+from .persona import PersonaConfig, PERSONA_MAX_PROMPT, PERSONA_PRESETS, PERSONA_STRENGTHS
+from .compatible_api import BoundCredential, validate_origin
 from .network_policy import OFFICIAL_API_ORIGIN
 
 
@@ -31,10 +33,13 @@ class ModernAISettings:
     mode: WorkMode = "quiz"
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     system_prompt: str | None = None
+    persona: PersonaConfig | None = None
+    compatible_origin: str | None = None
+    thinking: bool = False
 
     @classmethod
     def parse(cls, value: object) -> "ModernAISettings":
-        if not isinstance(value, dict) or set(value) != _EDITABLE_FIELDS:
+        if not isinstance(value, dict) or set(value) - {"persona", "thinking", "compatible_origin"} != _EDITABLE_FIELDS:
             raise ValueError("invalid settings fields")
         version = value["schema_version"]
         model = value["model"]
@@ -51,10 +56,31 @@ class ModernAISettings:
             or any(unicodedata.category(char) == "Cc" and char not in "\n\r\t" for char in prompt)
         ):
             raise ValueError("invalid system prompt")
-        return cls(version, model, mode, timeout, prompt)
+        persona = None
+        if "persona" in value:
+            item = value["persona"]
+            if (not isinstance(item, dict) or set(item) != {"strength", "style", "prompt"}
+                    or not all(isinstance(v, str) for v in item.values())
+                    or item["strength"] not in PERSONA_STRENGTHS or item["style"] not in PERSONA_PRESETS
+                    or len(item["prompt"]) > PERSONA_MAX_PROMPT or "\0" in item["prompt"]):
+                raise ValueError("invalid persona")
+            persona = PersonaConfig(**item)
+        origin = validate_origin(value["compatible_origin"]) if "compatible_origin" in value else None
+        thinking = value.get("thinking", False)
+        if type(thinking) is not bool or (thinking and (origin or model not in ("deepseek-flash", "deepseek-v4-pro"))):
+            raise ValueError("unsupported thinking mode")
+        return cls(version, model, mode, timeout, prompt, persona, origin, thinking)
 
     def document(self) -> dict:
-        return {**asdict(self), "provider": PROVIDER, "origin": OFFICIAL_API_ORIGIN}
+        data = asdict(self)
+        if self.persona is None:
+            del data["persona"]
+        if not self.thinking:
+            del data["thinking"]
+        if self.compatible_origin:
+            return {**data, "provider": "compatible", "origin": self.compatible_origin}
+        del data["compatible_origin"]
+        return {**data, "provider": PROVIDER, "origin": OFFICIAL_API_ORIGIN}
 
 
 def require_official_origin(config: AppConfig) -> None:
@@ -73,7 +99,9 @@ class SettingsSnapshot:
         if self.source == "legacy_invalid":
             raise ConfigError("explicit settings confirmation required")
         config = replace(self.legacy, model=self.settings.model, work_mode=self.settings.mode,
-                         timeout_seconds=self.settings.timeout_seconds)
+                         timeout_seconds=self.settings.timeout_seconds,
+                         compatible_origin=self.settings.compatible_origin, thinking=self.settings.thinking,
+                         persona=self.settings.persona or self.legacy.persona)
         require_official_origin(config)
         return config
 
@@ -89,6 +117,9 @@ class ModernAISettingsStore:
     def __init__(self, path: Path, legacy_path: Path) -> None:
         self._path = path
         self._legacy_path = legacy_path
+
+    def credential(self, origin: str) -> BoundCredential:
+        return BoundCredential(self._path.parent, origin)
 
     def read(self) -> SettingsSnapshot:
         saved = self._read_saved()
@@ -125,10 +156,14 @@ class ModernAISettingsStore:
             if len(encoded) > _SETTINGS_FILE_LIMIT:
                 raise ValueError("modern settings exceed their size limit")
             value = json.loads(encoded.decode("utf-8"), object_pairs_hook=_unique_object)
-            if (not isinstance(value, dict) or value.pop("provider", None) != PROVIDER
-                    or value.pop("origin", None) != OFFICIAL_API_ORIGIN):
+            if not isinstance(value, dict):
+                raise ValueError("invalid settings")
+            origin, provider = value.pop("origin", None), value.pop("provider", None)
+            parsed = ModernAISettings.parse(value)
+            expected = parsed.document()
+            if provider != expected["provider"] or origin != expected["origin"]:
                 raise ValueError("invalid application provider binding")
-            return ModernAISettings.parse(value)
+            return parsed
         except (ValueError, RecursionError) as exc:
             raise ConfigError("invalid modern AI settings") from exc
 
@@ -147,4 +182,6 @@ class ModernAISettingsStore:
                                                 "system_prompt": None})
         except (OSError, ValueError, RuntimeError):
             return AppConfig(), ModernAISettings(), "legacy_invalid"
+        if config.persona != PersonaConfig():
+            inherited = replace(inherited, persona=config.persona)
         return config, inherited, "legacy"

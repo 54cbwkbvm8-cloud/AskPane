@@ -26,7 +26,7 @@ try {
         $pricing=Join-Path $source 'ai_quiz_overlay/data/deepseek_pricing.json'
         $dataOptions=@('--add-data', "$($pricing):ai_quiz_overlay/data")
     }
-    & $Python -m PyInstaller --noconfirm --onedir --console --noupx --name naiwa-ai --paths $source `
+    & $Python -m PyInstaller --noconfirm --onedir --console --noupx --name naiwa-ai --additional-hooks-dir "$source\..\build\pyinstaller_hooks" --collect-all sherpa_onnx --collect-all _sounddevice_data --paths $source `
         --exclude-module PySide6 --exclude-module shiboken6 --distpath $dest --workpath $obj --specpath $obj @dataOptions $entry
     if ($LASTEXITCODE -ne 0) { throw "AI child freeze failed: $LASTEXITCODE" }
     if ($WithAttachments) {
