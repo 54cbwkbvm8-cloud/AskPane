@@ -54,6 +54,12 @@ pub struct Start {
     #[cfg(windows)]
     #[serde(skip)]
     pub(crate) selected: Vec<crate::attachments::Confirmed>,
+    #[cfg(windows)]
+    #[serde(default, rename = "imageGrant")]
+    pub(crate) image_grant: Option<String>,
+    #[cfg(windows)]
+    #[serde(skip)]
+    pub(crate) picture: Option<Vec<u8>>,
 }
 
 impl Start {
@@ -94,6 +100,8 @@ pub struct Status {
     mode: String,
     streaming: bool,
     images: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compatible_origin: Option<String>,
     timeout_seconds: u16,
 }
 
@@ -153,8 +161,16 @@ pub enum SettingsAction {
     Get {},
     Update { settings: SettingsInput },
     Reset {},
-    DeleteKey {},
+    DeleteKey { target: Option<String> },
     TestConnection {},
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Persona {
+    strength: String,
+    style: String,
+    prompt: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -165,6 +181,12 @@ pub struct SettingsInput {
     mode: String,
     timeout_seconds: u16,
     system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<Persona>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compatible_origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -178,6 +200,12 @@ pub struct SettingsData {
     mode: String,
     timeout_seconds: u16,
     system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<Persona>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compatible_origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<bool>,
     credential: CredentialState,
 }
 
@@ -312,14 +340,19 @@ impl AiService {
         }
     }
 
-    pub async fn save_key(&self, key: String) -> Result<(), Error> {
+    pub async fn save_key(&self, key: String, target: Option<String>) -> Result<(), Error> {
         if key.is_empty() || key.len() > 512 || !key.bytes().all(|byte| (33..=126).contains(&byte))
         {
             return Err(Error::BadInput);
         }
-        let reply = self
-            .control(json!({ "v": VERSION, "kind": "save_key", "id": 1, "key": key }))
-            .await?;
+        let mut request = json!({ "v": VERSION, "kind": "save_key", "id": 1, "key": key });
+        if let Some(origin) = target {
+            if !valid_target(&origin) {
+                return Err(Error::BadInput);
+            }
+            request["target"] = Value::String(origin);
+        }
+        let reply = self.control(request).await?;
         match (reply.kind.as_str(), reply.data, reply.code) {
             ("saved", None, None) => Ok(()),
             ("rejected", None, Some(Code::CredentialError)) => Err(Error::AiConfiguration),
@@ -331,6 +364,7 @@ impl AiService {
         &self,
         action: SettingsAction,
     ) -> Result<Option<SettingsData>, SettingsError> {
+        let mut delete_target = None;
         let (operation, fields, expected, budget) = match action {
             SettingsAction::Get {} => ("settings_get", None, "settings", START_LIMIT),
             SettingsAction::Update { settings } => {
@@ -348,7 +382,16 @@ impl AiService {
                 ("settings_update", Some(settings), "settings", START_LIMIT)
             }
             SettingsAction::Reset {} => ("settings_reset", None, "settings", START_LIMIT),
-            SettingsAction::DeleteKey {} => ("delete_key", None, "deleted", START_LIMIT),
+            SettingsAction::DeleteKey { target } => {
+                if target
+                    .as_deref()
+                    .is_some_and(|origin| !valid_target(origin))
+                {
+                    return Err(Error::BadInput.into());
+                }
+                delete_target = target;
+                ("delete_key", None, "deleted", START_LIMIT)
+            }
             SettingsAction::TestConnection {} => (
                 "test_connection",
                 None,
@@ -357,6 +400,9 @@ impl AiService {
             ),
         };
         let mut request = json!({ "v": VERSION, "kind": operation, "id": 1 });
+        if let Some(origin) = delete_target {
+            request["target"] = Value::String(origin);
+        }
         if let Some(settings) = fields {
             request["settings"] = serde_json::to_value(settings).map_err(|_| Error::Protocol)?;
         }
@@ -367,8 +413,17 @@ impl AiService {
                 let settings: SettingsData =
                     serde_json::from_value(data).map_err(|_| Error::Protocol)?;
                 if settings.schema_version != 1
-                    || settings.provider != "deepseek"
-                    || settings.origin != "https://api.deepseek.com"
+                    || match &settings.compatible_origin {
+                        Some(origin) => {
+                            settings.provider != "compatible"
+                                || settings.origin != *origin
+                                || !valid_target(origin)
+                        }
+                        None => {
+                            settings.provider != "deepseek"
+                                || settings.origin != "https://api.deepseek.com"
+                        }
+                    }
                     || settings.model.len() > 128
                     || !(1..=300).contains(&settings.timeout_seconds)
                     || !matches!(settings.mode.as_str(), "quiz" | "global_assistant")
@@ -426,6 +481,15 @@ impl AiService {
                 start["attachments"] =
                     serde_json::to_value(&request.selected).map_err(|_| Error::BadInput)?;
             }
+            #[cfg(windows)]
+            if let Some(png) = request.picture.as_ref() {
+                use tokio::io::AsyncWriteExt;
+                start["pictureBytes"] = json!(png.len());
+                ipc::write(&mut stdin, &start, FRAME_LIMIT).await?;
+                stdin.write_all(png).await?;
+                stdin.flush().await?;
+                return Ok(());
+            }
             ipc::write(&mut stdin, &start, FRAME_LIMIT).await
         });
         tokio::select! {
@@ -478,7 +542,7 @@ impl AiService {
     }
 }
 
-fn worker_command() -> Result<Command, Error> {
+pub(crate) fn worker_command() -> Result<Command, Error> {
     let path = bundled(&["sidecars", "python", "naiwa-ai.exe"])?;
     let mut command = Command::new(&path);
     command
@@ -603,6 +667,56 @@ async fn read_stream(
     }
 }
 
+fn valid_target(origin: &str) -> bool {
+    let Some(host) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    let host = host.strip_suffix("/v1").unwrap_or(host);
+    origin.len() <= 260
+        && host.contains('.')
+        && host != "api.deepseek.com"
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|s| s.len() >= 2 && s.bytes().all(|b| b.is_ascii_lowercase()))
+        && host
+            .split('.')
+            .all(|s| !s.is_empty() && s.len() <= 63 && !s.starts_with('-') && !s.ends_with('-'))
+}
+
+impl SettingsAction {
+    pub fn target(&self) -> Option<&str> {
+        if let Self::Update { settings } = self {
+            settings.compatible_origin.as_deref()
+        } else {
+            None
+        }
+    }
+}
+
+pub async fn confirm_target(window: &tauri::WebviewWindow, origin: &str) -> Result<(), Error> {
+    if !valid_target(origin) || window.label() != "main" {
+        return Err(Error::BadInput);
+    }
+    #[cfg(windows)]
+    {
+        let owner = window.hwnd().map_err(|_| Error::Io)?.0 as isize;
+        let prompt=format!("将文本服务设为 {origin} 。新问题、上下文和确认的附件文字将交给该第三方，可能产生费用。请核实域名并使用独立凭据。继续吗？");
+        if tauri::async_runtime::spawn_blocking(move || {
+            crate::screen_win32::local_consent(owner, "确认第三方服务", &prompt)
+        })
+        .await
+        .map_err(|_| Error::Io)??
+        {
+            return Ok(());
+        }
+    }
+    Err(Error::Cancelled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,6 +745,10 @@ mod tests {
             attachment_ids: Vec::new(),
             #[cfg(windows)]
             selected: Vec::new(),
+            #[cfg(windows)]
+            image_grant: None,
+            #[cfg(windows)]
+            picture: None,
         };
         for invalid in [
             json!({"kind":"chunk","seq":2,"text":"out of order"}),

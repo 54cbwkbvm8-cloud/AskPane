@@ -1,5 +1,5 @@
 import { startTransition, useEffect, useRef, useState } from 'react'
-import { inputFits, native, safeMessage, streamAnswer, type AiStatus } from '../desktop/api'
+import { performPet, inputFits, native, safeMessage, streamAnswer, type AiStatus } from '../desktop/api'
 import { contextFor, linearTurn, type Message, type MessageStatus } from './conversation'
 import { createHistory, emptyWorkspace, type Session, type Summary, type Workspace } from './history'
 
@@ -138,9 +138,13 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
     return current.current ? linearTurn(current.current.messages, id)?.question : undefined
   }
 
-  function send(text: string, revision?: number, attachmentIds?: number[]) {
+  function send(text: string, revision?: number, attachmentIds?: number[], imageGrant?: string, bubbleDark?: boolean) {
     if (locked.current || active.current || loading || !text.trim() || !inputFits(text)) return false
     const controller = new AbortController()
+    const petState = (stage: 'idle' | 'thinking' | 'responding' | 'error') => {
+      if (native) void performPet(stage, false).catch(() => undefined)
+    }
+    let petError = false
     const run = async () => {
       let session = current.current
       let timer: number | undefined
@@ -163,11 +167,12 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
         const replyId = userId + 1
         const user: Message = { id: userId, author: 'user', body: text, status: 'completed' }
         const chat = [...prefix, user]
-        const snapshot = (status: MessageStatus): Message[] => [...chat, { id: replyId, author: 'assistant', body: answer, status, attachmentPrivate: Boolean(attachmentIds?.length) }]
+        const snapshot = (status: MessageStatus): Message[] => [...chat, { id: replyId, author: 'assistant', body: answer, status, attachmentPrivate: Boolean(attachmentIds?.length || imageGrant) }]
         const sessionId = session.id
         let saved = await backend.put(session, snapshot('pending'))
         acceptSession(saved)
         setActiveReply(replyId)
+        petState('thinking')
         let terminal: Outcome = { status: 'cancelled' }
         if (!controller.signal.aborted) {
           if (native && workspace.enabled) {
@@ -180,8 +185,9 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
             }, 2000)
           }
           try {
-            const result = await streamAnswer({ id, session: sessionId, text, history: contextFor(prefix), attachmentIds }, chunk => {
+            const result = await streamAnswer({ id, session: sessionId, text, history: contextFor(prefix), attachmentIds, imageGrant }, chunk => {
               if (chunk.id !== id || chunk.session !== sessionId || chunk.seq !== expected || controller.signal.aborted) return
+              if (expected === 0) petState('responding')
               expected++
               answer += chunk.text
               const body = answer
@@ -202,6 +208,12 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
         if (terminal.code) setNotice(safeMessage(terminal.code))
         if (timer !== undefined) window.clearInterval(timer)
         await checkpoint
+        petError = terminal.status === 'failed'
+        if (native && terminal.status === 'completed' && bubbleDark !== undefined && !controller.signal.aborted && answer.trim()) {
+          const text = Array.from(answer)
+          const preview = text.length > 3000 ? text.slice(0, 3000).join('') + '…（完整回答见主窗口）' : answer
+          void performPet({ answer: { text: preview } }, bubbleDark).catch(() => setNotice('桌宠未连接，回答已保留在主窗口。'))
+        }
         const finished = snapshot(terminal.status)
         setMessages(finished)
         const persisted = await backend.put(saved, finished)
@@ -210,6 +222,7 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
         setNotice(safeMessage(error))
       } finally {
         if (timer !== undefined) window.clearInterval(timer)
+        petState(petError ? 'error' : 'idle')
         active.current = null
         setActiveReply(null)
         setStopping(false)

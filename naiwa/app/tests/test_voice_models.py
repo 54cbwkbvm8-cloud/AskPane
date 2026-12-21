@@ -157,6 +157,24 @@ class VoiceModelTests(unittest.TestCase):
                 [],
             )
 
+    def test_deny_credentials_and_alternate_ports(self):
+        for host in ("user@hf-mirror.com", "hf-mirror.com:8443", "hf-mirror.com:invalid"):
+            with self.subTest(host=host), self.assertRaises(ModelDownloadError):
+                validate_download_url(f"https://{host}/model", HF_MIRROR_SOURCE.domains)
+
+    def test_reject_oversize_before_writing(self):
+        item = voice_models.RemoteArtifact("https://hf-mirror.com/model", "test", 4, "unused")
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "test"
+            for headers in ({"Content-Length": "17"}, {}):
+                response = BytesIO(b"123456789")
+                response.headers = headers
+                with mock.patch("urllib.request.build_opener") as opener:
+                    opener.return_value.open.return_value = response
+                    with self.assertRaises(ModelDownloadError):
+                        voice_models._download_artifact(item, HF_MIRROR_SOURCE, dest, None, mock.Mock(is_set=lambda: False))
+                self.assertFalse(dest.exists() and dest.stat().st_size > 0)
+
     def test_disk_space_is_checked_before_network(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

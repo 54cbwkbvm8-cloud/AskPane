@@ -388,10 +388,12 @@ internal static class BridgeSelfTest
 			{
 				Send(client, "{\"v\":1,\"id\":8,\"kind\":\"cmd\",\"name\":\"hello\",\"payload\":{\"protocol\":1}}");
 				Read(client);
+				var floodTimer = Stopwatch.StartNew();
 				for (int i = 0; i < 260; i++)
 				{
 					Send(client, "{\"v\":1,\"id\":" + (1000 + i) + ",\"kind\":\"cmd\",\"name\":\"ping\",\"payload\":{}}");
 				}
+				log.Add("Flood 260 write ms: " + floodTimer.ElapsedMilliseconds);
 				bool limited = false;
 				try
 				{
@@ -413,6 +415,7 @@ internal static class BridgeSelfTest
 				{
 					limited = true;
 				}
+				log.Add("Flood readback ms: " + floodTimer.ElapsedMilliseconds);
 				Check(limited, "rate limit rejects a flooding client");
 			}
 

@@ -192,6 +192,9 @@ def validate_download_url(url: str, allowed_domains: tuple[str, ...]) -> None:
     parsed = urlparse(url)
     if parsed.scheme.lower() != "https":
         raise ModelDownloadError("模型下载只允许 HTTPS 地址。")
+    if (parsed.username is not None or parsed.password is not None
+            or parsed.netloc.lower() not in (parsed.hostname, f"{parsed.hostname}:443")):
+        raise ModelDownloadError("模型下载地址不能包含账号或自定义端口。")
     host = (parsed.hostname or "").lower()
     allowed = {domain.lower() for domain in allowed_domains}
     if host not in allowed:
@@ -266,25 +269,26 @@ def _download_artifact(
         artifact.url,
         headers={
             "Accept": "application/octet-stream",
-            "User-Agent": "NaiwaGlory/1.0.0 model-installer",
+            "User-Agent": "NaiwaGlory model-installer",
         },
         method="GET",
     )
     downloaded = 0
     with opener.open(request, timeout=45) as response:
         content_length = response.headers.get("Content-Length")
-        total = (
-            int(content_length)
-            if content_length and content_length.isdigit()
-            else artifact.size
-        )
+        # The pinned manifest is authoritative even for chunked responses.
+        total = artifact.size
+        if content_length is not None and content_length != str(total):
+            raise ModelDownloadError(f"{artifact.file_name} 大小校验失败。")
         with target.open("wb") as handle:
             while True:
                 if cancel_event.is_set():
                     raise ModelDownloadError("下载已取消。")
-                chunk = response.read(DOWNLOAD_CHUNK_SIZE)
+                chunk = response.read(min(DOWNLOAD_CHUNK_SIZE, total - downloaded + 1))
                 if not chunk:
                     break
+                if len(chunk) > total - downloaded:
+                    raise ModelDownloadError(f"{artifact.file_name} 超过预期大小。")
                 handle.write(chunk)
                 downloaded += len(chunk)
                 if progress is not None:

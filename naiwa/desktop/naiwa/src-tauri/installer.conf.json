@@ -1,0 +1,21 @@
+{
+  "productName": "奶蛙的荣光 RC",
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "release-runtime/sidecars/": "sidecars/" },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": false },
+      "nsis": {
+        "installerHooks": "./installer-hooks.nsh",
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "compression": "lzma",
+        "installerIcon": "app.ico",
+        "uninstallerIcon": "app.ico"
+      }
+    }
+  }
+}

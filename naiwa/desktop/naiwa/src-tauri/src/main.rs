@@ -6,20 +6,38 @@ mod attachments;
 #[cfg(windows)]
 mod avatar;
 #[cfg(windows)]
+mod browser;
+#[cfg(windows)]
+mod capture;
+#[cfg(windows)]
+mod capture_pixels;
+#[cfg(windows)]
 mod child_job;
 mod error;
 #[cfg(windows)]
 mod file_picker;
 mod history;
+#[cfg(windows)]
+mod hotkeys;
 mod ipc;
+#[cfg(windows)]
+mod ocr;
 #[cfg(windows)]
 mod pet;
 #[cfg(windows)]
 mod pet_payload;
+#[cfg(windows)]
+mod screen_win32;
 mod sidecar;
+#[cfg(windows)]
+mod startup;
 mod ui_preferences;
 #[cfg(windows)]
+mod voice;
+#[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod window_preferences;
 
 use ai_sidecar::{
     AiService, Chunk, SettingsAction, SettingsData, SettingsError, Start, Status, Terminal,
@@ -41,6 +59,12 @@ async fn ai_start(
     #[cfg(windows)]
     let request = {
         let mut request = request;
+        if let Some(grant) = request.image_grant.as_deref() {
+            if !request.attachment_ids.is_empty() {
+                return Err(Error::BadInput);
+            }
+            request.picture = Some(_app.state::<capture::Capture>().consume(grant)?);
+        }
         request.selected = _app
             .state::<attachments::AttachmentStore>()
             .take(&request.attachment_ids)?;
@@ -64,15 +88,23 @@ async fn ai_status(service: State<'_, AiService>) -> Result<Status, Error> {
 }
 
 #[tauri::command]
-async fn ai_save_key(service: State<'_, AiService>, key: String) -> Result<(), Error> {
-    service.save_key(key).await
+async fn ai_save_key(
+    service: State<'_, AiService>,
+    key: String,
+    target: Option<String>,
+) -> Result<(), Error> {
+    service.save_key(key, target).await
 }
 
 #[tauri::command]
 async fn ai_settings(
+    window: tauri::WebviewWindow,
     service: State<'_, AiService>,
     action: SettingsAction,
 ) -> Result<Option<SettingsData>, SettingsError> {
+    if let Some(origin) = action.target() {
+        ai_sidecar::confirm_target(&window, origin).await?;
+    }
     service.settings(action).await
 }
 
@@ -108,6 +140,11 @@ fn exit_application(app: &tauri::AppHandle) {
         return;
     }
     app.state::<AiService>().shutdown();
+    app.state::<voice::Voice>().shutdown();
+    app.state::<capture::Capture>().discard();
+    if let Some(selector) = app.get_webview_window("capture") {
+        let _ = selector.destroy();
+    }
     let app = app.clone();
     if let Some(window) = app.get_webview_window("main") {
         window::remember(&window);
@@ -122,6 +159,7 @@ fn exit_application(app: &tauri::AppHandle) {
         })
         .await;
         app.state::<pet::Pet>().stop().await;
+        app.state::<browser::Browser>().shutdown().await;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.destroy();
         }
@@ -139,12 +177,20 @@ fn main() {
         .manage(Shutdown::default())
         .manage(attachments::AttachmentStore::default())
         .manage(avatar::AvatarStore::default())
+        .manage(voice::Voice::default())
+        .manage(browser::Browser::default())
+        .manage(capture::Capture::default())
         .manage(window::Policies::default())
+        .manage(hotkeys::Hotkeys::default())
         .manage(pet::Pet::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show(app, true);
         }))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(hotkeys::dispatch)
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             ai_start,
             ai_cancel,
@@ -154,9 +200,17 @@ fn main() {
             history::chat_history,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
+            avatar::personal::chat_personalization,
+            voice::voice,
+            browser::official_browser,
             attachments::attachment_manage,
+            startup::login_start,
             window::window_policy,
             window::window_options,
+            window::window_opacity,
+            hotkeys::shortcut_bindings,
+            capture::screenshot_control,
+            capture::screenshot_pixels,
             pet::pet_demo
         ]);
     #[cfg(not(windows))]
@@ -185,12 +239,17 @@ fn main() {
                 window::setup(app)?;
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    let mut last_ping = std::time::Instant::now();
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                         if handle.state::<Shutdown>().started() {
                             break;
                         }
-                        handle.state::<pet::Pet>().keep_alive().await;
+                        let due = last_ping.elapsed() >= std::time::Duration::from_secs(5);
+                        handle.state::<pet::Pet>().keep_alive(&handle, due).await;
+                        if due {
+                            last_ping = std::time::Instant::now()
+                        }
                     }
                 });
             }

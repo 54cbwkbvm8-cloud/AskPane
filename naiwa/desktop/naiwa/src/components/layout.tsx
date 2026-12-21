@@ -11,18 +11,19 @@ export function NavigationItem({ icon, selected, children, ...props }: Component
 }
 
 type TitleBarProps = {
+  title?: string
   sidebar: boolean
   onSidebar: () => void
   toggleRef: Ref<HTMLButtonElement>
   actions?: { minimize: () => void; maximize: () => void; close: () => void; compact: () => void; maximized: boolean; compacted: boolean }
 }
 
-export function WindowTitleBar({ sidebar, onSidebar, toggleRef, actions }: TitleBarProps) {
+export function WindowTitleBar({ title, sidebar, onSidebar, toggleRef, actions }: TitleBarProps) {
   return <header className="title" data-tauri-drag-region>
     <div className="title-brand" data-tauri-drag-region>
       <Tooltip text="切换侧栏"><IconButton ref={toggleRef} aria-label="切换侧栏" aria-controls="app-sidebar" aria-expanded={sidebar} onClick={onSidebar}><Icon name="panel" /></IconButton></Tooltip>
       <span className="title-mark" data-tauri-drag-region><img src="./naiwa.png" alt="" /></span>
-      <strong data-tauri-drag-region>超级奶蛙助手</strong>
+      <strong data-tauri-drag-region>{title || '超级奶蛙助手'}</strong>
     </div>
     {actions && <div className="window-controls">
       <Tooltip text={actions.compacted ? '退出紧凑模式' : '紧凑模式'}><IconButton aria-label="紧凑模式" aria-pressed={actions.compacted} onClick={actions.compact}><Icon name="compact" /></IconButton></Tooltip>

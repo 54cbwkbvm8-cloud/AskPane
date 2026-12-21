@@ -79,6 +79,13 @@ def synthetic_http(mode="answer", *, isolate_profile=True):
                 for byte in data:
                     self.wfile.write(bytes([byte]))
                 self.wfile.flush()
+                if scenario == "held_stream":
+                    # Keep the Provider connection readable while GUI automation
+                    # locates Stop. Closing the client or fixture ends the stream.
+                    while not release.wait(.25):
+                        self.wfile.write(b": hold-open\r\n\r\n")
+                        self.wfile.flush()
+                    return
                 if scenario == "between_chunks":
                     release.wait(4)
                 if scenario == "disconnect":

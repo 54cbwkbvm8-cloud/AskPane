@@ -57,6 +57,21 @@ M41_README = M4_README.replace('奶蛙 M4 ', '奶蛙 M4.1 ').replace(
     '会话数据库未加密。', '会话数据库未加密。关闭保存会保留已存历史，需在「隐私与安全」单独确认清除。',
 )
 
+M5_README = """# 奶蛙 M5 Windows x64 测试构建
+
+解压整个目录后双击 `naiwa-modern.exe`。目标环境为 Windows 10/11 x64，需安装 WebView2 Runtime。
+Python AI 服务、附件解析器及桌宠随包提供。普通文本请求使用官方 DeepSeek HTTPS，主动请求可能产生费用。
+普通聊天历史默认关闭。开启后只写入本机未加密的 SQLite 聊天库。API Key 使用 Windows DPAPI。
+
+默认 Ctrl+Alt+F10 显隐窗口，Ctrl+Alt+Space 唤出通用助手，Ctrl+Alt+Q 唤出搜题模式，Ctrl+Alt+B 显隐桌宠。
+Ctrl+Alt+A 或 Ctrl+Alt+S 分别打开区域截图和当前屏幕截图。用户确认后才捕获，图片只在内存中用于本机预览。
+快捷键及窗口策略可在设置中调整。截图识别、视觉发送和语音接入留待后续。
+系统安全桌面及受保护画面受 Windows 限制。系统通知区的「退出奶蛙」结束程序。
+
+包内 `SHA256SUMS.txt` 用于逐项校验载荷。旁边的 `.sha256` 文件用于校验 ZIP。
+"""
+
+
 PET_TEST_MARKERS = (
     '--test-hooks', '--token-probe', '--capture-watchdog-ms', '--bridge-self-test',
     '--self-test', '--menu-probe', '--drop-test', '--demo', '--probe', '--quit', '--hungry',
@@ -74,17 +89,17 @@ def main():
     parser.add_argument('stage', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--date', type=date.fromisoformat, required=True)
-    parser.add_argument('--phase', choices=('M1', 'M1.1', 'M1.2', 'M2', 'M3', 'M4', 'M4.1'), default='M1')
+    parser.add_argument('--phase', choices=('M1', 'M1.1', 'M1.2', 'M2', 'M3', 'M4', 'M4.1', 'M5'), default='M1')
     parser.add_argument('--forbid-account', action='append', default=[], help='Account-name marker that must not occur inside shipped binaries.')
     args = parser.parse_args()
     stage = args.stage.resolve()
     root = f'奶蛙-{args.phase}-Windows-x64'
     exe_name = 'naiwa-modern.exe'
-    modern_ai = args.phase in ('M2', 'M3', 'M4', 'M4.1')
+    modern_ai = args.phase in ('M2', 'M3', 'M4', 'M4.1', 'M5')
     worker = 'naiwa-ai.exe' if modern_ai else 'm1-python.exe'
     fixtures = (f'sidecars/python/{worker}', 'sidecars/pet/奶蛙桌宠.exe')
     notices = ('sidecars/python/THIRD_PARTY_NOTICES.txt',) if modern_ai else ()
-    parser_worker = ('sidecars/python/naiwa-attachment-worker.exe',) if args.phase in ('M4', 'M4.1') else ()
+    parser_worker = ('sidecars/python/naiwa-attachment-worker.exe',) if args.phase in ('M4', 'M4.1', 'M5') else ()
     for expected in (exe_name, *fixtures, *notices, *parser_worker):
         assert (stage / expected).is_file(), f'component missing: {expected}'
     files = [(file, file.relative_to(stage).as_posix()) for file in sorted(stage.rglob('*')) if file.is_file()]
@@ -103,7 +118,7 @@ def main():
                 raise ValueError(f'Non-release AI service file: {relative}')
         if file.suffix.lower() in {'.exe', '.dll', '.pyd'}:
             binary = file.read_bytes()
-            if args.phase in ('M1.2', 'M2', 'M3', 'M4', 'M4.1') and relative == fixtures[1]:
+            if args.phase in ('M1.2', 'M2', 'M3', 'M4', 'M4.1', 'M5') and relative == fixtures[1]:
                 found = next((marker for marker in PET_TEST_MARKERS
                               if any(marker.encode(encoding) in binary for encoding in ('utf-8', 'utf-16-le'))), None)
                 if found:
@@ -126,7 +141,7 @@ def main():
     with zipfile.ZipFile(package, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for file, relative in files:
             archive.write(file, arcname=f'{root}/{relative}')
-        readme = {'M2': M2_README, 'M3': M3_README, 'M4': M4_README, 'M4.1': M41_README}
+        readme = {'M2': M2_README, 'M3': M3_README, 'M4': M4_README, 'M4.1': M41_README, 'M5': M5_README}
         archive.writestr(f'{root}/README.md', readme.get(args.phase, README.format(phase=args.phase)))
         archive.writestr(f'{root}/SHA256SUMS.txt', '\n'.join(records) + '\n')
     with zipfile.ZipFile(package) as archive:
