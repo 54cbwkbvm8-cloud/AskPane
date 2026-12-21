@@ -46,11 +46,11 @@ export function PersonalSettings({ saved, onChange }: { saved: Personal | null; 
     } finally { setBusy(false) }
   }
   return <SettingsSection title="名称与聊天背景">
-    <SettingsRow title="界面名称" description="留空使用超级奶蛙助手。">
-      <Input aria-label="界面名称" maxLength={32} value={style.title} disabled={busy} placeholder="超级奶蛙助手" onChange={e => change({ title: e.target.value })} />
+    <SettingsRow title="界面名称" description="留空使用 AskPane。">
+      <Input aria-label="界面名称" maxLength={32} value={style.title} disabled={busy} placeholder="AskPane" onChange={e => change({ title: e.target.value })} />
     </SettingsRow>
     <SettingsRow title="软件别名" description="显示在托盘和任务栏，不改变安装名称。">
-      <Input aria-label="软件别名" maxLength={32} value={style.alias} disabled={busy} placeholder="奶蛙的荣光" onChange={e => change({ alias: e.target.value })} />
+      <Input aria-label="软件别名" maxLength={32} value={style.alias} disabled={busy} placeholder="AskPane" onChange={e => change({ alias: e.target.value })} />
     </SettingsRow>
     <SettingsRow title="本机背景" description="选择后会一并保存当前设置。本机保留压缩后的图片，最长边 1600 像素，不随消息发送。">
       {saved?.photo && <img className="wallpaper-thumb" src={saved.photo} alt="当前背景" />}

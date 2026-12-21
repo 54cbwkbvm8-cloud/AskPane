@@ -21,7 +21,7 @@ def verify(source: Path, installed: Path) -> dict:
             raise ValueError('Build account name in ' + name)
         if sha256(data).hexdigest() == digest:
             continue
-        if name != 'naiwa-modern.exe':
+        if name != 'AskPane.exe':
             raise ValueError('Changed payload ' + name)
         original = (source / name).read_bytes()
         if sha256(original).hexdigest() != digest:
@@ -30,7 +30,7 @@ def verify(source: Path, installed: Path) -> dict:
         if original[at:at+3] != b'UNK' or original[:at] + b'NSS' + original[at+3:] != data:
             raise ValueError('Unexpected modification outside Tauri marker')
         marker = True
-    return dict(payloads=len(expected), nsis_marker=marker, app=sha256(actual['naiwa-modern.exe'].read_bytes()).hexdigest(),
+    return dict(payloads=len(expected), nsis_marker=marker, app=sha256(actual['AskPane.exe'].read_bytes()).hexdigest(),
                 uninstaller=sha256(actual['uninstall.exe'].read_bytes()).hexdigest())
 
 

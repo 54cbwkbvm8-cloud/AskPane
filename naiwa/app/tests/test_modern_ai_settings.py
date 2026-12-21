@@ -255,7 +255,7 @@ class ModernSettingsContract(unittest.TestCase):
         for sent, leading in zip(calls, (prompt, SYSTEM_PROMPT), strict=True):
             self.assertNotIn("max_tokens", sent)
             self.assertTrue(sent["messages"][0]["content"].startswith(leading))
-            self.assertIn("奶蛙风格", sent["messages"][0]["content"])
+            self.assertIn("AskPane 风格", sent["messages"][0]["content"])
             self.assertEqual(sent["messages"][1], {"role": "user", "content": "合成问题"})
 
 

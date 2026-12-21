@@ -112,7 +112,7 @@ pub fn request_consent(owner: isize) -> Result<bool, Error> {
 }
 
 pub fn local_consent(owner: isize, action: &str, message: &str) -> Result<bool, Error> {
-    let title: Vec<u16> = format!("奶蛙的荣光 · {action}\0").encode_utf16().collect();
+    let title: Vec<u16> = format!("AskPane · {action}\0").encode_utf16().collect();
     let description: Vec<u16> = format!("{message}\0").encode_utf16().collect();
     CAPTURE_CONSENT.with(|consent| consent.set((owner, false)));
     // Only observe activation on the calling thread while its own modal

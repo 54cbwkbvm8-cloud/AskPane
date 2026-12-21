@@ -51,13 +51,13 @@ export default function Gallery() {
       <Divider /><div className="gallery-row"><ErrorState>本地测试提示</ErrorState></div></Card>
     <h2>对话与滚动</h2>
     <ScrollArea>
-      <ChatBubble message={{ id: 1, author: 'assistant', body: '**奶蛙助手** 可以显示 Markdown。' }} />
+      <ChatBubble message={{ id: 1, author: 'assistant', body: '**AskPane** 可以显示 Markdown。' }} />
       <ChatBubble message={{ id: 2, author: 'user', body: '这是一条本地示例消息。' }} />
       <ChatBubble message={{ id: 3, author: 'assistant', body: '组件演示中的内容均为合成数据。' }} />
     </ScrollArea>
     <Composer draft={draft} busy={false} invalid={false} onDraft={setDraft} onSend={event => { event.preventDefault(); setDraft('') }} onStop={() => undefined}>
       {attachment && <AttachmentChip name="很长的合成附件名称-示例讲义.pdf" error onRemove={() => setAttachment(false)} />}
-      {screenshot && <ScreenshotPreview src="./naiwa.png" onRemove={() => setScreenshot(false)} />}
+      {screenshot && <ScreenshotPreview src="./askpane.png" onRemove={() => setScreenshot(false)} />}
     </Composer>
   </div>
 }

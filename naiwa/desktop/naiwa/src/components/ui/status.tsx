@@ -1,7 +1,6 @@
 import { Progress as RadixProgress, Toast as RadixToast } from 'radix-ui'
 import type { ReactNode } from 'react'
 import { Icon } from '../icons'
-import { Avatar } from './controls'
 
 export function StatusIndicator({ children, state = 'idle' }: { children: ReactNode; state?: 'idle' | 'busy' | 'error' }) {
   return <span className="status-indicator" data-state={state}><span className="status-dot" aria-hidden="true" />{children}</span>
@@ -20,7 +19,7 @@ export function LoadingIndicator({ label }: { label: string }) {
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="empty-state"><Avatar className="welcome-avatar" /><h2>{title}</h2>{children}</div>
+  return <div className="empty-state"><img className="welcome-avatar" src="./askpane.png" alt="" /><h2>{title}</h2>{children}</div>
 }
 
 export function ErrorState({ children }: { children: ReactNode }) {

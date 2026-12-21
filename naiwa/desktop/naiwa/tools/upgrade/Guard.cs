@@ -50,7 +50,8 @@ internal static class Guard {
     }
     static void Prepare() {
         Require(!Directory.Exists(backup) && !File.Exists(backup));
-        bool upgrade=File.Exists(Safe(root,"naiwa-modern.exe"));
+        Require(!File.Exists(Safe(root,"naiwa-modern.exe")));
+        bool upgrade=File.Exists(Safe(root,"AskPane.exe"));
         Require(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace > (upgrade ? 950L : 500L)*1024*1024);
         foreach (var name in release.Keys.Concat(new[]{"uninstall.exe"})) {
             string file=Safe(root,name);
@@ -75,8 +76,8 @@ internal static class Guard {
             foreach (var item in release) {
                 string path=Safe(root,item.Key);
                 Require(File.Exists(path));
-                if(item.Key=="naiwa-modern.exe")
-                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion.StartsWith("1.0.0"));
+                if(item.Key=="AskPane.exe")
+                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion.StartsWith("1.1.0"));
                 else Require(Hash(path)==item.Value);
             }
             if (!Directory.Exists(backup)) return;
@@ -118,7 +119,7 @@ internal static class Guard {
             Require(args.Length==2);
             root=Path.GetFullPath(args[1]).TrimEnd('\\');
             Require(root.Length>3 && !root.StartsWith("\\") && Directory.Exists(root));
-            backup=Safe(root,".naiwa-upgrade-1.0.0");
+            backup=Safe(root,".naiwa-upgrade-1.1.0");
             Load("known",(n,h)=>known.Add(n,h.Split(',')));
             Load("release",(n,h)=>release.Add(n,h));
             if(args[0]=="prepare") Prepare();

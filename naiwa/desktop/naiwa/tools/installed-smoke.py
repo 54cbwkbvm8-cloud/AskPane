@@ -58,6 +58,14 @@ def settings_flow(owned, out, result, onboarding=False):
     show('语音', '检测设备与模型', 'voice')
     show('检测设备与模型', '模型缺失或校验失败', 'voice-result')
     show('工作模式', '人设强度', 'mode')
+    if globals().get('PUBLIC_EDITION', False):
+        show('桌宠', '未包含桌宠组件', 'edition')
+        assert not ui.point('启动桌宠', owned(), exists=True)
+        show('个性化', '选择助手头像', 'personal')
+        show('快捷键', '显示或隐藏窗口', 'shortcuts')
+        show('关于', 'v1.1.0-rc.1', 'about')
+        result['public_edition'] = True
+        return
     show('桌宠', '启动桌宠', None)
     show('启动桌宠', '停止桌宠', None)
     ui.wait_for(lambda: ui.point('切换显隐', owned(), clickable=True), 'Pet not trusted')
@@ -370,7 +378,9 @@ if __name__ == '__main__':
     parser.add_argument('--settings', action='store_true')
     parser.add_argument('--onboarding', action='store_true')
     parser.add_argument('--roundtrip', action='store_true')
+    parser.add_argument('--public-edition', action='store_true')
     args = parser.parse_args()
+    PUBLIC_EDITION = args.public_edition
     if args.onboarding:
         args.settings = True
     if args.settings and args.roundtrip:

@@ -1,3 +1,4 @@
+import { withPet } from '../desktop/edition'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { SettingsRow, SettingsSection } from '../components/layout'
 import { Button, Input, Switch } from '../components/ui/controls'
@@ -83,7 +84,7 @@ export function ShortcutSettings() {
     </SettingsRow>
     <p className="muted">按键录入或直接输入组合键。留空即可禁用该操作。Windows 已占用的键位可手动输入以检查冲突。</p>
     <form onSubmit={event => void save(event)}>
-      {actions.map(([action, label]) => {
+      {actions.filter(([action]) => withPet || action !== 'pet').map(([action, label]) => {
         const registered = Object.entries(state?.effective ?? {}).filter(([, value]) => value === action).map(([chord]) => chord.replace('Super', 'Win'))
         return <SettingsRow key={action} title={label} description={state ? registered.join('、') || '当前未注册' : 'Windows 桌面设置'}>
           <Input aria-label={`${label}键位`} value={draft[action] ?? ''} maxLength={36} disabled={!state || pending} placeholder="未设置"

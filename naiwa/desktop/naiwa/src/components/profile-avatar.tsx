@@ -124,9 +124,9 @@ export function ProfileAvatar({ image, onChange, assistant = false }: { assistan
   }
 
   return <div className="profile-avatar">
-    {isPng(image) ? <span className="ui-avatar"><img src={image} alt={assistant ? '当前奶蛙头像' : '当前用户头像'} /></span> : <Avatar user={!assistant} />}
-    <Button aria-label={assistant ? '选择奶蛙头像' : undefined} ref={pickButton} disabled={!native || pending} onClick={() => void choose()}>选择图片</Button>
-    <Button aria-label={assistant ? '恢复默认奶蛙头像' : undefined} disabled={!native || pending} onClick={() => void write({ kind: 'reset' })}>恢复默认</Button>
+    {isPng(image) ? <span className="ui-avatar"><img src={image} alt={assistant ? '当前助手头像' : '当前用户头像'} /></span> : <Avatar user={!assistant} />}
+    <Button aria-label={assistant ? '选择助手头像' : undefined} ref={pickButton} disabled={!native || pending} onClick={() => void choose()}>选择图片</Button>
+    <Button aria-label={assistant ? '恢复默认助手头像' : undefined} disabled={!native || pending} onClick={() => void write({ kind: 'reset' })}>恢复默认</Button>
     {notice && !draft && <p role="status" className="profile-avatar-status">{notice}</p>}
     <Dialog.Root open={draft !== null} onOpenChange={open => { if (!open) void dismiss() }}>
       {draft && <Dialog.Portal>

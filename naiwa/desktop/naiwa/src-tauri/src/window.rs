@@ -244,11 +244,17 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     });
     let show_item = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)?;
-    let pet_item = MenuItem::with_id(app, "pet", "显示或隐藏桌宠", true, None::<&str>)?;
+    let pet_item = MenuItem::with_id(
+        app,
+        "pet",
+        "显示或隐藏桌宠",
+        cfg!(feature = "private-pet"),
+        None::<&str>,
+    )?;
     let quiz_item = MenuItem::with_id(app, "quiz", "搜题模式", true, None::<&str>)?;
     let assistant_item = MenuItem::with_id(app, "assistant", "通用助手模式", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出奶蛙", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 AskPane", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -267,7 +273,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("missing application icon")?;
     TrayIconBuilder::with_id("m1-tray")
         .icon(icon)
-        .tooltip("奶蛙的荣光")
+        .tooltip("AskPane")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {

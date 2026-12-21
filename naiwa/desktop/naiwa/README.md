@@ -1,3 +1,5 @@
+> **AskPane 1.1.0-rc.1** · [当前构建说明](../../README.md) · [下载与使用](../../../README.md)。下方为历史开发记录。
+
 # 奶蛙的荣光 M1 桌面验证工程
 
 工程使用 Tauri 2、Rust 1.100.1、React、TypeScript、Vite、Tailwind、shadcn/ui 的 Radix 组件模式和 Motion。验证范围包括本地聊天界面、Windows 窗口、合成 Python 流及既有桌宠协议。应用内不会提交真实 AI 请求。阶段通过项以 [M1 实测](../../docs/baseline/migration/m1/REPORT.md) 为准。

@@ -97,6 +97,10 @@ fn normalize(bindings: Bindings) -> Result<(Bindings, Registered), Problem> {
     let mut keys = Registered::new();
     for (action, chord) in bindings {
         let chord = canonical(&chord)?;
+        if action == Action::Pet && !cfg!(any(test, feature = "private-pet")) {
+            configured.insert(action, chord);
+            continue;
+        }
         if keys.insert(chord.clone(), action).is_some() {
             return Err(Problem::Duplicate);
         }
@@ -282,6 +286,9 @@ pub fn boot(app: &AppHandle) {
         Err(_) => state.problem = Some(Problem::Storage),
     }
     for (action, chord) in state.configured.clone() {
+        if action == Action::Pet && !cfg!(feature = "private-pet") {
+            continue;
+        }
         if register(app, &chord) {
             state.active.insert(chord, action);
         } else if state.problem.is_none() {

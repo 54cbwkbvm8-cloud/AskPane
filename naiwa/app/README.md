@@ -1,3 +1,5 @@
+> 这里是旧版 Python 工程。当前 Windows 应用请查看 [AskPane](../../README.md) 和[构建说明](../README.md)。
+
 <p align="center">
   <img src="docs/images/brand/readme-logo.png" alt="奶蛙的荣光" width="112">
 </p>
@@ -9,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/54cbwkbvm8-cloud/vibe-coding/releases"><strong>下载最新版</strong></a>
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases"><strong>下载最新版</strong></a>
   &nbsp;·&nbsp;
   <a href="#快速使用">快速使用</a>
   &nbsp;·&nbsp;
@@ -17,7 +19,7 @@
   &nbsp;·&nbsp;
   <a href="docs/BROWSER_MODE.md">官网浏览器模式</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/54cbwkbvm8-cloud/vibe-coding/issues">反馈问题</a>
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues">反馈问题</a>
 </p>
 
 <p align="center">
@@ -30,7 +32,7 @@
 
 ## 快速使用
 
-1. 从 [Releases](https://github.com/54cbwkbvm8-cloud/vibe-coding/releases)
+1. 从 [Releases](https://github.com/54cbwkbvm8-cloud/AskPane/releases)
    下载 `奶蛙的荣光_v1.0.0_onedir.zip` 和对应的 `.sha256` 文件。
 2. 解压后保持 `奶蛙的荣光.exe` 与 `_internal` 目录在同一层，不要只复制 exe。
 3. 双击 `奶蛙的荣光.exe`。首次启动后打开设置，填写自己的 DeepSeek API Key。

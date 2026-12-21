@@ -5,7 +5,7 @@ param(
     [switch]$Candidate
 )
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $InstallDirectory 'naiwa-modern.exe'
+$exe = Join-Path $InstallDirectory 'AskPane.exe'
 $shell = New-Object -ComObject WScript.Shell
 if ((Test-Path -LiteralPath $exe -PathType Leaf) -eq [bool]$AfterUninstall) {
     throw 'Unexpected application installation state'
@@ -13,7 +13,7 @@ if ((Test-Path -LiteralPath $exe -PathType Leaf) -eq [bool]$AfterUninstall) {
 foreach ($folder in @('Programs', 'DesktopDirectory')) {
     $root = [Environment]::GetFolderPath($folder)
     if (!$root) { throw "Missing known folder: $folder" }
-    $path = Join-Path $root $(if ($Candidate) { '奶蛙的荣光 RC.lnk' } else { '奶蛙的荣光.lnk' })
+    $path = Join-Path $root 'AskPane.lnk'
     if ($AfterUninstall) {
         if (Test-Path -LiteralPath $path) { throw "Shortcut remains: $folder" }
     } else {

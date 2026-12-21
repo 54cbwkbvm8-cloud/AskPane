@@ -68,7 +68,7 @@ call npm.cmd run tauri -- build --target $target --no-bundle -- --locked || exit
     if ($code -ne 0) { exit $code }
     if (!$Checks -and !$CompileOnly) {
         New-Item -ItemType Directory -Force $stage | Out-Null
-        Copy-Item (Join-Path $env:CARGO_TARGET_DIR "$target\release\naiwa-modern.exe") $stage -Force
+        Copy-Item (Join-Path $env:CARGO_TARGET_DIR "$target\release\AskPane.exe") $stage -Force
     }
 } finally {
     Pop-Location

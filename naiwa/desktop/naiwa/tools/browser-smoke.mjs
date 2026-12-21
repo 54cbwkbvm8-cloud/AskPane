@@ -151,7 +151,7 @@ try {
   } else {
     await size(1120, 780)
     await navigate('?theme=light')
-    assert.equal(await run('document.title'), '超级奶蛙助手')
+    assert.equal(await run('document.title'), 'AskPane')
     await wait(() => run('!!document.querySelector(".assistant table math, .assistant math")'), 'formula')
     assert.equal(await run('document.querySelectorAll(".assistant table tr").length'), 3)
     assert.ok(await run('!!document.querySelector(".hljs-keyword")'))

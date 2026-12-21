@@ -64,14 +64,27 @@ def check_pet_assets(rows):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--public-notices', type=Path,
+                        help='Stage the public edition without pet media, ASIO or VC runtime')
     for name in ('main', 'python', 'pet', 'dest'):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     if args.python.parent.name != 'production' or args.python.name != 'naiwa-ai':
         raise ValueError('Expected a production worker directory')
     args.dest.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(args.main, args.dest / 'naiwa-modern.exe')
-    for component in ('python', 'pet'):
+    shutil.copy2(args.main, args.dest / 'AskPane.exe')
+    public = args.public_notices is not None
+    if public:
+        notices = args.public_notices
+        if not (notices / 'NOTICE.md').is_file():
+            raise ValueError('Missing public license inventory')
+        for file in notices.rglob('*'):
+            if file.is_symlink() or getattr(file.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError('Unsafe notice path')
+            if file.is_file() and file.suffix not in {'.md', '.txt', '.crate', '.gz'}:
+                raise ValueError('Unexpected license payload')
+        shutil.copytree(notices, args.dest / 'sidecars/notices')
+    for component in (('python',) if public else ('python', 'pet')):
         source = getattr(args, component)
         for path in source.rglob('*'):
             if (path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -84,13 +97,20 @@ def main():
                 continue
             if path.suffix.lower() in {'.log', '.db', '.sqlite', '.pdb', '.py', '.ps1', '.cmd'}:
                 raise ValueError('Unwanted payload: ' + path.suffix)
+            if public and (path.name.lower() in {'vcruntime140.dll', 'libportaudio64bit-asio.dll'}
+                           or path.name in {'INSTALLER', 'REQUESTED', 'RECORD'}):
+                continue
             if path.name in EXCLUDED or path.suffix.lower() in {'.h', '.lib'}:
                 continue
             target = args.dest / 'sidecars' / component / path.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-    for name in ('pet/奶蛙桌宠.exe', 'pet/奶蛙桌宠.dll', 'pet/素材.nwp', 'pet/coreclr.dll',
-                 'python/naiwa-ai.exe', 'python/naiwa-attachment-worker.exe', 'python/THIRD_PARTY_NOTICES.txt'):
+    required = ['python/naiwa-ai.exe', 'python/naiwa-attachment-worker.exe', 'python/THIRD_PARTY_NOTICES.txt']
+    if not public:
+        required.extend(['pet/奶蛙桌宠.exe', 'pet/奶蛙桌宠.dll', 'pet/素材.nwp', 'pet/coreclr.dll'])
+    else:
+        required.append('python/_internal/_sounddevice_data/portaudio-binaries/libportaudio64bit.dll')
+    for name in required:
         if not (args.dest / 'sidecars' / name).is_file():
             raise ValueError('Missing ' + name)
     rows = []
@@ -100,7 +120,14 @@ def main():
             with path.open('rb') as stream:
                 rows.append(dict(file=path.relative_to(args.dest).as_posix(), sha256=file_digest(stream, 'sha256').hexdigest(),
                                  bytes=path.stat().st_size, architecture=pe))
-    check_pet_assets(rows)
+    if public:
+        for row in rows:
+            name = row['file'].lower()
+            if ('sidecars/pet/' in name or 'asio.dll' in name or 'vcruntime' in name
+                    or name.endswith(('.mp3', '.wav', '.nwp', '.sqlite3', '.onnx', '.pfx', '.key'))):
+                raise ValueError('Non-public entry: ' + name)
+    else:
+        check_pet_assets(rows)
     args.dest.with_suffix('.manifest.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(dict(files=len(rows), amd64=sum(r['architecture']=='amd64' for r in rows),
                           managed=sum(r['architecture']=='managed_anycpu' for r in rows), bytes=sum(r['bytes'] for r in rows))))

@@ -1,195 +1,176 @@
 <p align="center">
-
-> **AskPane 开发预览 M4.1**：融合版的会话、只读附件与 Windows 原生验收见 [项目说明](naiwa/README.md)；下载见 [M4.1 预发布](https://github.com/54cbwkbvm8-cloud/vibe-coding/releases/tag/naiwa-fusion/m4.1)。本页以下是原版 v1.0.0 的说明。
-  <img src="docs/images/brand/readme-logo.png" alt="奶蛙的荣光" width="112">
+  <img src="docs/images/askpane/hero.webp" alt="AskPane — AI Assistant for Windows" width="100%">
 </p>
-
-<h1 align="center">奶蛙的荣光</h1>
+<h1 align="center">AskPane</h1>
+<p align="center">
+  <strong>随时提问，专注不断。</strong><br>
+  按下快捷键，把问题带到眼前。看文档、读代码、解题时，不必来回切换窗口。
+</p>
+<p align="center">
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1477cc?style=flat-square"></a>
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Pre-release" src="https://img.shields.io/badge/RC-1.1.0--rc.1-303d55?style=flat-square"></a>
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/54cbwkbvm8-cloud/AskPane?style=flat-square"></a>
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/54cbwkbvm8-cloud/AskPane/total?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/Code-MIT-329663?style=flat-square"></a>
+  <a href="naiwa/desktop/naiwa/src-tauri"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-18232f?style=flat-square"></a>
+  <a href="naiwa/desktop/naiwa/src-tauri/Cargo.toml"><img alt="Rust" src="https://img.shields.io/badge/Rust-2021-95442c?style=flat-square"></a>
+  <a href="naiwa/desktop/naiwa/src"><img alt="React" src="https://img.shields.io/badge/React-UI-136e94?style=flat-square"></a>
+</p>
+<p align="center"><a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe"><b>下载 Windows 候选版 ↗</b></a> &nbsp;·&nbsp; <a href="#start"><b>快速上手</b></a> &nbsp;·&nbsp; <a href="#features"><b>功能一览</b></a> &nbsp;·&nbsp; <a href="CHANGELOG.md"><b>更新日志</b></a> &nbsp;·&nbsp; <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues"><b>反馈问题</b></a> &nbsp;·&nbsp; <a href="README_EN.md"><b>English</b></a></p>
 
 <p align="center">
-  Windows 10/11 x64 桌面 AI 搜题与全局助手。
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/dark.png">
+    <img src="docs/images/askpane/chat.png" width="94%" alt="AskPane 中的会话、表格、公式和代码">
+  </picture><br>
+  <sub>AskPane 前端在 Chromium 中的实际运行画面。使用示例会话，Windows 版的窗口按钮和快捷键以客户端为准。</sub>
 </p>
 
-<p align="center">
-  <a href="https://github.com/54cbwkbvm8-cloud/vibe-coding/releases"><strong>下载最新版</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#快速使用">快速使用</a>
-  &nbsp;·&nbsp;
-  <a href="#当前功能">当前功能</a>
-  &nbsp;·&nbsp;
-  <a href="docs/BROWSER_MODE.md">官网浏览器模式</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/54cbwkbvm8-cloud/vibe-coding/issues">反馈问题</a>
-</p>
+读到一段不懂的内容，按 **Ctrl + Alt + A** 框选，校对识别出的文字，再问一句“这里为什么要这样写？” 你可以把 AskPane 置顶在资料旁，边读边追问。
 
-<p align="center">
-  <img src="docs/images/readme/main.webp" alt="奶蛙的荣光主界面" width="760">
-</p>
+**关于这个版本** · 原「奶蛙的荣光」现更名为 AskPane。当前为未签名的 Windows x64 候选版。在线问答需要自己的 API Key，服务商可能收费。公开包不含桌宠角色、音效或桌宠程序，桌宠互动不可用。
 
-「奶蛙的荣光」是一款 Windows 桌面工具。它提供搜题模式和全局助手模式，
-支持全局快捷键、区域截图、整屏识别、本地语音转文字、可调悬浮球、
-个性化背景与名称，以及可选的非官方 DeepSeek 官网浏览器模式。
+<a id="features"></a>
 
-## 快速使用
+## 功能一览
 
-1. 从 [Releases](https://github.com/54cbwkbvm8-cloud/vibe-coding/releases)
-   下载 `奶蛙的荣光_v1.0.0_onedir.zip` 和对应的 `.sha256` 文件。
-2. 解压后保持 `奶蛙的荣光.exe` 与 `_internal` 目录在同一层，不要只复制 exe。
-3. 双击 `奶蛙的荣光.exe`。首次启动后打开设置，填写自己的 DeepSeek API Key。
-4. 使用 `Ctrl+Alt+Q` 显示或隐藏主窗口，使用 `Ctrl+Alt+A` 框选屏幕截图。
+| 想做什么 | 在 AskPane 里 |
+|:--|:--|
+| **⌨️ 随手提问** | 切换助手与搜题模式。自定义组合键，冲突时可换键重试。 |
+| **✂️ 截图提问** | 截取选区或当前屏幕。本地 OCR 结果可以修改，发送图片需要单独确认和适配的模型。 |
+| **📎 阅读文件** | 在本机提取文档或代码，查看截断和跳过的部分，确认后再发送。 |
+| **🎙️ 本地听写** | 下载或导入 SenseVoice 模型后，在电脑上把语音转成可编辑的文字。 |
+| **💬 连续对话** | 停止生成、编辑问题或重新生成。按需开启本机历史，搜索和整理会话。 |
+| **⚙️ 配置服务** | 使用 DeepSeek 或兼容的 HTTPS 文本服务。按模型能力设置深度思考。 |
 
-在 PowerShell 中校验 ZIP：
+<table>
+<tr>
+<td width="50%" valign="top"><b>📌 放在手边</b><br><br>置顶、紧凑模式和透明度控制，让窗口留在最顺手的位置。</td>
+<td width="50%" valign="top"><b>◐ 读得舒服</b><br><br>切换浅色、深色或跟随系统。调整字号、头像和背景。</td>
+</tr>
+</table>
 
-```powershell
-Get-FileHash .\奶蛙的荣光_v1.0.0_onedir.zip -Algorithm SHA256
-Get-Content .\奶蛙的荣光_v1.0.0_onedir.zip.sha256
-```
+<img src="docs/images/askpane/floating-pane.webp" width="100%" alt="Stay in flow. Ask anywhere.">
 
-两处哈希必须完全一致。当前版本没有代码签名证书，Windows SmartScreen
-可能显示“未知发布者”。请在确认下载来源和 SHA-256 后再决定是否运行。
+上图为品牌宣传海报。
 
-## 当前功能
+<a id="gallery"></a>
 
-| 模块 | 功能 |
-| --- | --- |
-| 搜题模式 | 输入问题、区域截图提问、流式回答、多轮上下文、停止生成和新对话 |
-| 全局助手 | 独立助手提示词和对话历史，使用 `Ctrl+Alt+Space` 唤出输入条 |
-| 屏幕识别 | 使用 `Ctrl+Alt+S` 截取鼠标所在屏幕一次，支持预览、补充问题、取消和直接发送 |
-| 本地语音 | SenseVoiceSmall 离线转写、静音检测、手动结束、转写后编辑 |
-| 悬浮球 | 40–160 px 可调、拖动吸附、位置保存、显隐热键和托盘入口 |
-| 个性化 | 自定义背景、界面名称、软件显示名称、三个图标位置和桌面快捷方式 |
-| 快捷键 | 录制式改键、冲突校验、恢复默认和事务注册 |
-| 官网浏览器 | 独立内嵌浏览器壳显示 DeepSeek 官网页面；不读取页面，不自动收发 |
+## 看看它能做什么
 
-## 界面预览
+AskPane 前端在 Chromium 中的实际运行画面。使用示例会话，Windows 版的窗口按钮和快捷键以客户端为准。
 
-| 全局助手 | 回答气泡 |
-| --- | --- |
-| <img src="docs/images/readme/assistant.webp" alt="全局助手悬浮球状态"> | <img src="docs/images/readme/reply.webp" alt="回答气泡"> |
+<table>
+<tr>
+<td width="50%"><strong>新建对话</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="新建对话"></a></td>
+<td width="50%"><strong>深色阅读</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="深色阅读"></a></td>
+</tr>
+<tr>
+<td width="50%"><strong>离线听写设置</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="离线听写设置"></a></td>
+<td width="50%"><strong>字号与主题</strong><br><br><a href="docs/images/askpane/appearance.png"><img src="docs/images/askpane/appearance.png" width="100%" alt="字号与主题"></a></td>
+</tr>
+</table>
 
-| 屏幕识别 | 本地语音 |
-| --- | --- |
-| <img src="docs/images/readme/screen-recognition.webp" alt="屏幕识别预览"> | <img src="docs/images/readme/voice.webp" alt="语音补充提示词"> |
+[浅色海报](docs/images/askpane/light.webp) · [竖版海报](docs/images/askpane/portrait.webp)
 
-<p align="center">
-  <img src="docs/images/readme/input-bar.webp" alt="全局助手输入条" width="720">
-</p>
+<a id="start"></a>
 
-<p align="center">
-  <img src="docs/images/readme/personalization.webp" alt="个性化设置" width="620">
-</p>
+## 快速上手
 
-## 快捷键
+**[⬇ AskPane-1.1.0-rc.1-Windows-x64-setup.exe](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe)** · [SHA256SUMS.txt](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/SHA256SUMS.txt) · [Release](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1)
 
-| 功能 | 默认快捷键 | 生效范围 |
-| --- | --- | --- |
-| 显示/隐藏主窗口 | `Ctrl+Alt+Q` | 搜题模式 |
-| 区域截图 | `Ctrl+Alt+A` | 搜题模式 |
-| 助手唤出 | `Ctrl+Alt+Space` | 全局助手模式 |
-| 悬浮球显隐 | `Ctrl+Alt+B` | 全局助手模式 |
-| 整屏识别 | `Ctrl+Alt+S` | API 接入下的两种工作模式 |
+1. 在 Windows x64 上核对下载文件的 SHA-256，安装并从开始菜单打开 **AskPane**。需要 WebView2 及 Microsoft VC++ x64 运行库。
+2. 打开 **设置 → AI 模型**，选择服务、保存地址及模型，再为该地址设置 Key。连接测试会发送一条可能计费的请求。
+3. 按 **Ctrl + Alt + Space** 唤出助手，或用 **Ctrl + Alt + Q** 进入搜题模式。按 **Ctrl + Alt + F10** 显示或隐藏窗口。
+4. 按 **Ctrl + Alt + A** 框选或 **Ctrl + Alt + S** 截取当前屏幕，提取并校对文字。确认问题后按 Enter 发送，Shift + Enter 换行。
 
-所有快捷键都可以在设置页中录制修改。组合键必须至少包含 Ctrl、Alt、Shift
-或 Win 中的一项；保存时如果新组合被其他程序占用，程序会回滚并保留旧组合。
+<a id="faq"></a>
 
-## 配置
+## 常见问题
 
-普通配置保存在：
+<details>
+<summary><b>如何安装？打不开怎么办？</b></summary>
 
-```text
-%APPDATA%\AIQuizOverlay\config.json
-```
+使用上方 RC 安装包，核对校验值。缺少组件请安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [VC++ x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。请保留系统安全防护。
 
-API Key 使用 Windows DPAPI 加密后单独保存到：
+</details>
 
-```text
-%APPDATA%\AIQuizOverlay\api_key.bin
-```
+<details>
+<summary><b>在哪里配置 AI？</b></summary>
 
-语音模型和官网浏览器组件不随主程序打包。模型默认安装到
-`%APPDATA%\AIQuizOverlay\models\`，官网浏览器组件安装到
-`%APPDATA%\AIQuizOverlay\components\`。完整配置项见
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
+在「AI 模型」设置中输入模型名和凭据。更换服务地址后需单独配置该服务的密钥。请先核实第三方服务的收费和隐私条款。
 
-## 从源码运行
+</details>
 
-建议使用 Windows 10/11 x64 和 Python 3.11 x64：
+<details>
+<summary><b>如何换快捷键或解决冲突？</b></summary>
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install --only-binary=:all: -r requirements.lock
-python main.py
-```
+退出旧版助手，在「快捷键」中重新录入并保存。若组合键被占用，请换用空闲组合并检查实际注册状态。
 
-不要从其他系统复制虚拟环境，也不要把虚拟环境放在 Parallels 共享文件夹中。
+</details>
 
-## 打包
+<details>
+<summary><b>OCR 离线吗？</b></summary>
 
-```powershell
-python -m pip install -r requirements-build.txt
-powershell -ExecutionPolicy Bypass -File .\build\build.ps1
-powershell -ExecutionPolicy Bypass -File .\build\package.ps1
-```
+使用 Windows 本地文字识别，需要相应的系统语言包。混排、公式和表格可能识别有误，请先校对。文字提问与发送原图是两个选项。
 
-发布包采用 PyInstaller `onedir` x64 形式。构建、检查、可选组件和故障排查
-见 [docs/BUILDING.md](docs/BUILDING.md)。
+</details>
 
-## 官网浏览器模式
+<details>
+<summary><b>怎样使用语音？</b></summary>
 
-「DeepSeek 官网（浏览器模式）」是可选、实验性、非官方接入方式。它需要
-单独构建并手动导入 QtWebEngine 组件，组件 ZIP 不随主程序或 GitHub Release
-提供。
+在「语音」下载或导入匹配的模型文件，选择麦克风后开始录音。模型不随安装包分发。识别后可以修改文字。
 
-该模式只做浏览器显示和普通导航：不读取页面内容或 Cookie，不自动填入、
-不自动点击、不自动发送。截图和语音转写结果只复制到系统剪贴板，由用户
-自己在官网页面按 `Ctrl+V`。
+</details>
 
-该模式使用 DeepSeek 网站和账号服务，消息会进入对应官网账号历史。它不是
-DeepSeek 官方客户端，可能受官网改版、验证码、限频或账号限制影响。使用前
-请阅读 [官网浏览器模式说明](docs/BROWSER_MODE.md) 和
-[DISCLAIMER.md](DISCLAIMER.md)。
+<details>
+<summary><b>聊天记录保存在哪里？</b></summary>
 
-## 已知限制
+默认关闭。启用后可搜索、重命名、删除或清空。关闭保存会保留已有记录。数据库位于 %LOCALAPPDATA%\NaiwaModern，SQLite 正文未加密。
 
-- 当前正式构建为 Windows x64；Windows ARM64 通过 x64 模拟运行，不是原生版本。
-- 真实双屏、混合缩放、屏幕旋转和副屏定位仍需在物理环境验证。
-- 受 DRM、独占全屏或其他保护机制影响时，屏幕截图可能为黑屏。
-- HEIC、AVIF 等 Qt 不支持的格式需要先转换为 PNG 或 JPG。
-- 本地语音的准确率、延迟和噪声表现与麦克风、驱动及硬件有关。
-- 官网浏览器只允许 `deepseek.com` 主框架在壳内导航，其余链接交给系统浏览器。
-- 官网浏览器组件不会自动更新；需要定期使用新的 PySide6-WebEngine 重新构建。
+</details>
 
-## 隐私与安全
+<details>
+<summary><b>哪些数据会发送出去？</b></summary>
 
-- 屏幕识别只在按下快捷键后截取一次，不进行后台持续截屏。
-- 截图、录音和转写文字在内存中处理，不写入日志。
-- 日志只记录事件和状态码，不记录 Key、问题、回答、图片、音频、Cookie 或 Token。
-- API 接入的生产请求固定发送到 `https://api.deepseek.com`。
-- 模型下载只在用户点击“开始下载”后访问固定白名单来源，并校验固定 SHA-256。
+提交的问题、相关上下文与确认的附件内容会发往配置的服务。密钥由当前账户的 Windows DPAPI 保护，AI 设置位于 %APPDATA%\AIQuizOverlay。
 
-更多说明见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+</details>
 
-## 免责声明
+<details>
+<summary><b>如何从旧版升级？</b></summary>
 
-本软件按现状提供，不提供任何明示或暗示的担保。软件作者和贡献者不对因
-使用本软件产生的数据丢失、账号限制、经济损失或其他损失负责。官网浏览器
-模式不是官方客户端，与 DeepSeek 及其关联公司不存在隶属、代理、合作或
-背书关系。完整文本见 [DISCLAIMER.md](DISCLAIMER.md)。
+先退出旧版，备份数据，再装入独立的 AskPane 目录。不要覆盖旧目录或同时运行两个版本。新版沿用兼容数据目录。原版 Qt 没有新版会话数据库，旧启动项需单独管理。
 
-本声明为通用文本，不是法律意见，不能改变 DeepSeek 官网协议的约束。
+</details>
 
-## 第三方声明与致谢
+<details>
+<summary><b>如何卸载？</b></summary>
 
-项目使用 PySide6、Qt、sherpa-onnx、onnxruntime、sounddevice、PortAudio、
-WebRTC VAD 等开源组件。版本、许可证和来源见
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。各组件和商标归其各自
-所有者。
+从托盘退出，再打开 Windows 设置 → 应用 → 已安装的应用，卸载 AskPane。保留需要的数据，卸载前不要清空共享目录。
 
-## 许可证
+</details>
 
-代码许可证以仓库根目录的 [LICENSE](LICENSE) 为准。`assets/brand/` 中的
-品牌图片不在 MIT 授权范围内，保留所有权利，详见
-[assets/brand/COPYRIGHT.md](assets/brand/COPYRIGHT.md)。第三方组件、模型
-和 DeepSeek 网站内容不因代码许可证而重新授权。
+<details>
+<summary><b>有哪些限制？</b></summary>
+
+界面主要为简体中文。此 RC 未签名、无桌宠、未附带独立浏览器或语音模型。视觉输入取决于模型。在线推理需要联网。
+
+</details>
+
+<a id="links"></a>
+
+## 更多信息
+
+[更新日志](CHANGELOG.md) · [反馈问题](https://github.com/54cbwkbvm8-cloud/AskPane/issues) · [构建与贡献](naiwa/README.md) · [隐私说明](docs/ASKPANE_PRIVACY.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [源码许可](LICENSE)
+
+反馈前请删去密钥、私人文件路径和聊天内容。MIT 适用于项目源码，品牌及第三方资源另有权利说明。
+
+## Star History
+
+<a href="https://star-history.com/#54cbwkbvm8-cloud/AskPane&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date" alt="AskPane Star History" width="100%">
+  </picture>
+</a>

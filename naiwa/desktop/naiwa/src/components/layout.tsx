@@ -22,8 +22,8 @@ export function WindowTitleBar({ title, sidebar, onSidebar, toggleRef, actions }
   return <header className="title" data-tauri-drag-region>
     <div className="title-brand" data-tauri-drag-region>
       <Tooltip text="切换侧栏"><IconButton ref={toggleRef} aria-label="切换侧栏" aria-controls="app-sidebar" aria-expanded={sidebar} onClick={onSidebar}><Icon name="panel" /></IconButton></Tooltip>
-      <span className="title-mark" data-tauri-drag-region><img src="./naiwa.png" alt="" /></span>
-      <strong data-tauri-drag-region>{title || '超级奶蛙助手'}</strong>
+      <span className="title-mark" data-tauri-drag-region><img src="./askpane.png" alt="" /></span>
+      <strong data-tauri-drag-region>{title || 'AskPane'}</strong>
     </div>
     {actions && <div className="window-controls">
       <Tooltip text={actions.compacted ? '退出紧凑模式' : '紧凑模式'}><IconButton aria-label="紧凑模式" aria-pressed={actions.compacted} onClick={actions.compact}><Icon name="compact" /></IconButton></Tooltip>

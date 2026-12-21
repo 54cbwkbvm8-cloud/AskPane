@@ -1,5 +1,5 @@
 {
-  "productName": "奶蛙的荣光 RC",
+  "productName": "AskPane",
   "bundle": {
     "active": true,
     "targets": ["nsis"],

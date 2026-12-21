@@ -160,7 +160,7 @@ class ProcessTrace:
                     kernel.CloseHandle(handle)
                     continue
                 identity = {
-                    'naiwa-modern.exe': 'tauri', 'msedgewebview2.exe': 'webview2',
+                    'AskPane.exe': 'tauri', 'naiwa-modern.exe': 'tauri', 'msedgewebview2.exe': 'webview2',
                     'm1-python.exe': 'python', 'naiwa-ai.exe': 'python', '奶蛙桌宠.exe': 'pet',
                     'naiwa-attachment-worker.exe': 'attachment', 'conhost.exe': 'owned_console_host',
                 }.get(name, 'unclassified_descendant')
@@ -319,7 +319,7 @@ def main():
     assert not smoke.find() and not smoke.find('NaiwaDesktop.Source.v1'), 'A test window or desktop pet already exists'
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    exe = args.bundle.resolve() / 'naiwa-modern.exe'
+    exe = args.bundle.resolve() / 'AskPane.exe'
     rows = []
     for run in range(5):
         row = source_window(exe, output, args.group, run)

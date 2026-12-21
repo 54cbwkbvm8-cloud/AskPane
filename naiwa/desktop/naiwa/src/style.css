@@ -190,7 +190,8 @@ h2 { margin: 20px 0 8px; font-size: 16px; font-weight: 640; }
 .message-list[data-empty=true] { min-height: 100%; justify-content: center; }
 .empty-state { text-align: center; padding-block: 4px; }
 .welcome-avatar { width: 68px; height: 68px; background: var(--app-well); border: 1px solid var(--app-edge); border-radius: 18px; }
-.welcome-avatar img { width: 83%; height: 83%; }
+.welcome-avatar { object-fit: contain; border: 0; background: transparent; }
+.about-logo { width: 40px; height: 40px; object-fit: contain; }
 .empty-state h2 { font-size: clamp(20px, 3.4vw, 27px); margin: 14px 0 16px; }
 .welcome-setup { display: grid; justify-items: center; gap: 12px; margin-inline: auto; max-width: 24em; line-height: 1.65; }
 .welcome-setup p { color: var(--app-muted); margin: 0; text-wrap: pretty; }

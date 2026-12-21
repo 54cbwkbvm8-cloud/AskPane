@@ -474,7 +474,7 @@ export function App() {
                       {messages.length > 0 ? messages.map(message => <ChatMessage assistantAvatar={assistantAvatar} key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
                           onEdit={busy ? undefined : editMessage} onRegenerate={busy ? undefined : regenerate} onRemove={busy ? undefined : removeMessage} />)
                         : native && aiStatus?.credential === 'missing'
-                          ? <EmptyState title="欢迎使用超级奶蛙助手">
+                          ? <EmptyState title="欢迎使用 AskPane">
                             <div className="welcome-setup">
                               <p>配置 API Key 后即可在线提问。发送问题或测试连接可能产生费用。</p>
                               <Button variant="primary" onClick={() => { setSettingsStart('models'); navigate('settings') }}>

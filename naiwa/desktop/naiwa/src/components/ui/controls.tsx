@@ -38,7 +38,7 @@ export function Switch({ className, ...props }: ComponentProps<typeof RadixSwitc
 
 export function Avatar({ user = false, className, src }: { user?: boolean; className?: string; src?: string }) {
   return <RadixAvatar.Root className={cn('ui-avatar', className)}>
-    {!user && <img src={src?.startsWith("data:image/png;base64,") ? src : "./naiwa.png"} alt="" />}
+    {!user && <img src={src?.startsWith("data:image/png;base64,") ? src : "./assistant.png"} alt="" />}
     {user && (src?.startsWith("data:image/png;base64,") ? <img src={src} alt="" /> : <Icon name="user" />)}
   </RadixAvatar.Root>
 }

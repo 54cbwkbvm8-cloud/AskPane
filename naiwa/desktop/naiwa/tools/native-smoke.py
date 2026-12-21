@@ -73,8 +73,8 @@ class GuiThreadInfo(ctypes.Structure):
 
 user.GetGUIThreadInfo.argtypes = (w.DWORD, ctypes.POINTER(GuiThreadInfo))
 
-TRAY_LABELS = {'奶蛙的荣光': 'brand', '奶蛙的荣光 M1': 'historical'}
-MODERN_WINDOW_TITLES = ('超级奶蛙助手', '奶蛙的荣光 M1')
+TRAY_LABELS = {'AskPane': 'brand', '奶蛙的荣光': 'previous', '奶蛙的荣光 M1': 'historical'}
+MODERN_WINDOW_TITLES = ('AskPane', '超级奶蛙助手', '奶蛙的荣光 M1')
 HOTKEY = (0x11, 0x12, 0x79)
 NO_ACTIVATE = 0x08000000
 TOPMOST = 0x8
@@ -357,7 +357,7 @@ def prepare_reader():
             raise RuntimeError('UIA reader lost synchronization')
         checkpoint()
         if target != hwnd:
-            if not target or target != find('超级奶蛙助手 · 区域截图', pid):
+            if not target or target != find('AskPane · 区域截图', pid):
                 raise RuntimeError('Unrecognized UIA selector')
             fields['overlay'] = target
         if hwnd_pid(hwnd) != pid or hwnd_pid(target) != pid:
@@ -455,7 +455,7 @@ def point(name, hwnd=None, scroll=False, invoke=False, selected=False, focus=Fal
         invoke or select or focus or focus_target or selected or focused or exists or bounds
         or value is not None or set_value is not None)
     if (readonly or visible_first) and _reader and (
-            hwnd == _reader[0] or (readonly and exists and hwnd == find('超级奶蛙助手 · 区域截图', _reader[2]))):
+            hwnd == _reader[0] or (readonly and exists and hwnd == find('AskPane · 区域截图', _reader[2]))):
         hit = _reader[1](target=hwnd, name=name, value=value or '', match_value=value is not None, selected=selected,
                          focused=focused, exists=exists, clickable=clickable, bounds=bounds)
         if readonly or hit:
@@ -972,7 +972,7 @@ def select_tray_item(pid, item, before_selection=None, *, controls=None):
                 f'{error}; click={coords}, initial_rect={original_bounds}, '
                 f'current_rect={current_icon}, exact_label={labelled}'
             ) from error
-    names = ('显示窗口', '隐藏窗口', '退出奶蛙')
+    names = ('显示窗口', '隐藏窗口', '退出 AskPane')
     coords = menu_row(popup, names[item])
     locator = 'win32_menu_label' if coords else 'accessible_menu_name'
     if not coords:
@@ -1346,7 +1346,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     env = profile_env(output / 'profile')
-    exe = args.bundle.resolve() / 'naiwa-modern.exe'
+    exe = args.bundle.resolve() / 'AskPane.exe'
     assert not find(), 'An M1 window already exists. Preserve its session.'
     assert not find('NaiwaDesktop.Source.v1'), 'A desktop pet already exists. Preserve its session.'
     cursor = w.POINT()

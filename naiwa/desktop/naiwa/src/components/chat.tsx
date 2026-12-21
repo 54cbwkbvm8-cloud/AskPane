@@ -34,9 +34,9 @@ export function StreamingIndicator() {
 }
 
 export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions, avatar }: { avatar?: string | null; message: Message; streaming: boolean; actions?: Actions }) {
-  return <article className="message assistant" aria-label="奶蛙助手">
+  return <article className="message assistant" aria-label="AskPane">
     <Avatar src={avatar ?? undefined} /><div className="answer">
-      <div className="message-byline"><strong>奶蛙助手</strong>{streaming && message.body && <StreamingIndicator />}</div>
+      <div className="message-byline"><strong>AskPane</strong>{streaming && message.body && <StreamingIndicator />}</div>
       <div className="bubble">
         {message.body ? <Suspense fallback={<div className="message-fallback">{message.body}</div>}><Markdown text={message.body} /></Suspense> : streaming ? <ThinkingIndicator /> : null}
       </div>

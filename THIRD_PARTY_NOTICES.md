@@ -1,3 +1,11 @@
+# AskPane · 1.1.0-rc.1
+
+当前版本请查阅[第三方声明、上游来源与排除项](naiwa/desktop/naiwa/distribution/NOTICE.md)、[随附许可](naiwa/desktop/naiwa/distribution)和[发行附件](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1)。安装后可在 sidecars/notices 与 sidecars/python/THIRD_PARTY_NOTICES.txt 查阅。
+
+项目源码保留原 [MIT 许可](LICENSE)。AskPane 图标、头像、海报和分享图由项目所有者通过 AskPane-BrandKit.zip 提供并指定用于本项目，未在此授予独立品牌使用权。旧版素材的权利不因本次更新改变。下文为历史版本记录。
+
+---
+
 # 第三方声明与许可信息
 
 本文件随「奶蛙的荣光」1.0.0 发布包提供。版本以发布时的

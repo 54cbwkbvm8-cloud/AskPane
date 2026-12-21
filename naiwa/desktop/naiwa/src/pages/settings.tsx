@@ -1,3 +1,4 @@
+import { withPet } from '../desktop/edition'
 import { PersonalSettings, type Personal } from '../components/personal'
 import { VoiceSettings } from '../components/voice'
 import { invoke } from '@tauri-apps/api/core'
@@ -7,7 +8,7 @@ import { version } from '../../package.json'
 import { SettingsNavigation, SettingsRow, SettingsSection } from '../components/layout'
 import type { IconName } from '../components/icons'
 import { ProfileAvatar } from '../components/profile-avatar'
-import { Avatar, Badge, Button, Input, Switch, Textarea } from '../components/ui/controls'
+import { Badge, Button, Input, Switch, Textarea } from '../components/ui/controls'
 import { AlertDialog, SegmentedControl } from '../components/ui/surfaces'
 import { configureAi, getWindowOptions, native, performPet, safeMessage, saveAiKey, saveWindowOpacity, updateWindow,
   type Persona, type AiSettings, type AiSettingsInput, type AiStatus, type PetAction, type PetStatus, type WindowAction } from '../desktop/api'
@@ -53,7 +54,7 @@ const categories: { id: string; label: string; icon: IconName; description: stri
   { id: 'pet', label: '桌宠', icon: 'capture', description: '管理当前桌宠会话。' },
   { id: 'personal', label: '个性化', icon: 'user', description: '管理显示在界面中的品牌与头像。' },
   { id: 'privacy', label: '隐私与安全', icon: 'shield', description: '查看密钥存储和本地数据的处理方式。' },
-  { id: 'about', label: '关于', icon: 'info', description: '关于奶蛙的荣光。' },
+  { id: 'about', label: '关于', icon: 'info', description: '关于 AskPane。' },
 ]
 const windowRows = [
   ['topmost', '保持置顶', '在普通桌面窗口上方显示'],
@@ -215,17 +216,17 @@ function AiPreferences({ category, aiStatus, onSaved }: {
               <option value="quiz">搜题模式</option><option value="global_assistant">助手模式</option>
             </select>
           </SettingsRow>
-          <SettingsRow title="奶蛙人设" description="控制语气强度，不影响搜题步骤和安全规则。">
+          <SettingsRow title="助手人设" description="控制语气强度，不影响搜题步骤和安全规则。">
             <select className="ui-field" aria-label="人设强度" disabled={working} value={persona.strength}
               onChange={event => update('persona', { ...persona, strength: event.target.value as Persona['strength'] })}>
               <option value="off">关闭</option><option value="light">轻度</option><option value="full">完整</option>
             </select>
           </SettingsRow>
           {persona.strength !== 'off' && <>
-            <SettingsRow title="说话风格" description="选择奶蛙的回答语气。">
+            <SettingsRow title="说话风格" description="选择助手的回答语气。">
               <select className="ui-field" aria-label="说话风格" disabled={working} value={persona.style}
                 onChange={event => update('persona', { ...persona, style: event.target.value as Persona['style'] })}>
-                <option value="classmate">池边同桌</option><option value="lab">实验台奶蛙</option><option value="slow">慢慢游</option>
+                <option value="classmate">池边同桌</option><option value="lab">实验室伙伴</option><option value="slow">慢慢游</option>
               </select>
             </SettingsRow>
             <SettingsRow title="语气偏好" description="随请求发给当前服务，请勿填写个人隐私或密钥。">
@@ -411,7 +412,7 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
   }, [category])
 
   useEffect(() => {
-    if (!native || category !== 'pet') return
+    if (!withPet || !native || category !== 'pet') return
     let active = true
     const refresh = async () => {
       const requested = ++petRevision.current
@@ -494,7 +495,10 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
       {(category === 'models' || category === 'modes') && <AiPreferences category={category} aiStatus={aiStatus} onSaved={onKeySaved} />}
       {category === 'models' && <ManualBrowser />}
       {category === 'voice' && <VoiceSettings />}
-      {category === 'pet' && <SettingsSection title="桌宠联动">
+      {category === 'pet' && !withPet && <SettingsSection title="桌宠联动">
+        <SettingsRow title="未包含桌宠组件" description="此公开版本未附带角色、动画和音效。桌宠快捷对话和显隐快捷键不可用，不影响主窗口问答。" />
+      </SettingsSection>}
+      {category === 'pet' && withPet && <SettingsSection title="桌宠联动">
         <SettingsRow title="快捷对话" description="右键桌宠选择“打开对话”。仅快捷对话的回答会显示在桌面气泡中。" />
         <SettingsRow title="桌宠状态" description={pet?.trusted ? `已验证身份 · ${pet.visible ? '可见' : '隐藏'}${pet.visibility_event ? ' · 收到可见性事件' : ''}` : '等待启动本地桌宠'}>
           <Button disabled={!native || working} onClick={() => void petAction('start')}>启动桌宠</Button>
@@ -504,14 +508,14 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
         </SettingsRow>
       </SettingsSection>}
       {category === 'personal' && <SettingsSection title="头像">
-        <SettingsRow title="奶蛙头像" description="仅用于聊天回复，不改变应用图标和桌宠。"><ProfileAvatar assistant image={assistantAvatar} onChange={onAssistantChange} /></SettingsRow>
+        <SettingsRow title="助手头像" description="仅用于聊天回复，不改变应用图标和桌宠。"><ProfileAvatar assistant image={assistantAvatar} onChange={onAssistantChange} /></SettingsRow>
         <SettingsRow title="用户头像" description="从本机选择图片作为用户头像。"><ProfileAvatar image={userAvatar} onChange={onAvatarChange} /></SettingsRow>
       </SettingsSection>}
       {category === 'personal' && native && <PersonalSettings saved={personal} onChange={onPersonal} />}
       {category === 'privacy' && <HistoryPreferences historyEnabled={historyEnabled} restoreLast={restoreLast} onHistory={onHistory} onDeleteSavedHistory={onDeleteSavedHistory} />}
       {category === 'about' && <SettingsSection title="应用信息">
-        <SettingsRow title="奶蛙的荣光" description="超级奶蛙助手 · Windows 桌面客户端"><Avatar /></SettingsRow>
-        <SettingsRow title="当前版本" description={`v${version} RC`} />
+        <SettingsRow title="AskPane" description="AI Assistant for Windows · 随时提问，专注不断。"><img className="about-logo" src="./askpane.png" alt="" /></SettingsRow>
+        <SettingsRow title="当前版本" description={`v${version}`} />
       </SettingsSection>}
       {notice && <p className="setting-notice" role="status">{notice}</p>}
     </div>

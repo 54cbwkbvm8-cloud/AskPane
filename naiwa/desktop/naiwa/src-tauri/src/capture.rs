@@ -285,7 +285,7 @@ async fn selector_window(app: &AppHandle, bounds: Bounds, started: Instant) -> R
         OVERLAY,
         WebviewUrl::App("index.html?capture=region".into()),
     )
-    .title("超级奶蛙助手 · 区域截图")
+    .title("AskPane · 区域截图")
     .decorations(false)
     .resizable(false)
     .always_on_top(true)

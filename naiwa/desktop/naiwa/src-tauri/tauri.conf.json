@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "奶蛙的荣光",
-  "version": "1.0.0",
+  "productName": "AskPane",
+  "version": "1.1.0-rc.1",
   "identifier": "com.naiwa.glory.migration",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "超级奶蛙助手",
+        "title": "AskPane",
         "width": 1000,
         "height": 700,
         "minWidth": 460,
@@ -41,5 +41,6 @@
     "icon": [
       "app.ico"
     ]
-  }
+  },
+  "mainBinaryName": "AskPane"
 }

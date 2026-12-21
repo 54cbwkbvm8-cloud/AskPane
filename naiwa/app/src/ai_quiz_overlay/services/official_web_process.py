@@ -86,7 +86,7 @@ class OfficialWebProcessManager(QObject):
                 (
                     "--browser-mode",
                     "--interface-name",
-                    interface_name or "超级奶蛙助手",
+                    interface_name or "AskPane",
                     "--logo-path",
                     logo_path,
                     "--opacity",

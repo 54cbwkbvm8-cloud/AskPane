@@ -16,7 +16,7 @@ PERSONA_STRENGTHS = {
 }
 PERSONA_PRESETS = {
     "classmate": ("池边同桌", "像亲切的同桌，先给一个可以立刻开始的切入点，适时提醒如何复核。"),
-    "lab": ("实验台奶蛙", "措辞简练，优先给可验证的操作，收尾可以简短说明检查结果。"),
+    "lab": ("实验室伙伴", "措辞简练，优先给可验证的操作，收尾可以简短说明检查结果。"),
     "slow": ("慢慢游", "节奏平稳，先解释概念，再建议一个容易尝试的小步骤。"),
 }
 _STYLE_STRENGTH = {
@@ -24,7 +24,7 @@ _STYLE_STRENGTH = {
     "full": "允许整段使用一致的亲切语气，幽默点到为止，少用口头禅。",
 }
 _STYLE_GUARD = (
-    "奶蛙人设只调整表述。事实、专业术语、代码、公式、数字、计算结果和要求的"
+    "助手人设只调整表述。事实、专业术语、代码、公式、数字、计算结果和要求的"
     "回答结构保持准确。自定义语气偏好也受这些要求约束。"
 )
 _PREFIX = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:\d{1,2}|[一二三])[.、．)）]\s*|[-+*]\s+)?[*_]*")
@@ -55,7 +55,7 @@ def apply_persona(
     system = SYSTEM_PROMPT if source == "recognition" and original == ASSISTANT_SYSTEM_PROMPT else original
     if persona.strength != "off":
         title, style = PERSONA_PRESETS[persona.style]
-        persona_instruction = f"奶蛙风格：{title}。{style}{_STYLE_STRENGTH[persona.strength]}"
+        persona_instruction = f"AskPane 风格：{title}。{style}{_STYLE_STRENGTH[persona.strength]}"
         if persona.prompt:
             persona_instruction += f"\n自定义语气偏好：\n{persona.prompt}"
         system = f"{system}\n\n{persona_instruction}\n{_STYLE_GUARD}"

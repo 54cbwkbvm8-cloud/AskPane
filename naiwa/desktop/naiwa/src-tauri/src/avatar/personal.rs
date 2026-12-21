@@ -158,14 +158,14 @@ pub async fn chat_personalization(
     .map_err(|_| Error::Io)??;
     let alias = saved.as_ref().map_or("", |v| v.style.alias.trim());
     let caption = if alias.is_empty() {
-        "超级奶蛙助手".to_owned()
+        "AskPane".to_owned()
     } else {
-        format!("{alias} · 奶蛙的荣光")
+        format!("{alias} · AskPane")
     };
     window.set_title(&caption).map_err(|_| Error::Io)?;
     if let Some(tray) = window.app_handle().tray_by_id("m1-tray") {
         let tip = if alias.is_empty() {
-            "奶蛙的荣光"
+            "AskPane"
         } else {
             &caption
         };

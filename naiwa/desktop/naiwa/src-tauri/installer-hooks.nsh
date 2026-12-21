@@ -10,9 +10,9 @@
     Goto naiwaKeepRegistration
   ${EndUnless}
   ClearErrors
-  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NaiwaGlory"
-  StrCmpS $0 '"$INSTDIR\naiwa-modern.exe"' 0 +2
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NaiwaGlory"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AskPane"
+  StrCmpS $0 '"$INSTDIR\AskPane.exe"' 0 +2
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AskPane"
   Pop $0
   naiwaKeepRegistration:
 !macroend
@@ -29,7 +29,7 @@ Function NaiwaRollback
   StrCpy $0 1
   ExecWait '"$PLUGINSDIR\NaiwaGuard.exe" restore "$INSTDIR"' $0
   StrCmp $0 0 +3
-  MessageBox MB_ICONSTOP|MB_OK "旧版未能完全恢复。请保留安装目录和其中的 .naiwa-upgrade-1.0.0 备份，并联系支持人员。" /SD IDOK
+  MessageBox MB_ICONSTOP|MB_OK "旧版未能完全恢复。请保留安装目录和其中的 .naiwa-upgrade-1.1.0 备份，并联系支持人员。" /SD IDOK
   Goto doneRestore
   StrCmp $NaiwaPrevious "" doneRestore
   WriteRegStr HKCU "$NaiwaKey" "DisplayVersion" "$NaiwaPrevious"

@@ -177,7 +177,7 @@ def accept_consent(api, pid, approve):
 
     def ready():
         nonlocal last
-        dialog = smoke.find('奶蛙的荣光 · 屏幕截图', pid)
+        dialog = smoke.find('AskPane · 屏幕截图', pid)
         button = user.GetDlgItem(dialog, control) if dialog else None
         state = (bool(dialog), bool(dialog and user.IsWindowVisible(dialog)),
                  bool(dialog and user.GetForegroundWindow() == dialog),
@@ -354,12 +354,12 @@ def take_capture(api, args, hwnd, pid, pet, fixture, bounds, reference, case, it
     pixels, captured = None, None
     if not approved:
         api.wait_text(hwnd, '屏幕截图')
-        assert not smoke.find('超级奶蛙助手 · 区域截图', pid)
+        assert not smoke.find('AskPane · 区域截图', pid)
     elif case == 'full':
         captured = (width, height)
     else:
         step('find_overlay')
-        overlay = smoke.wait_for(lambda: smoke.find('超级奶蛙助手 · 区域截图', pid), 'Native region selector did not appear')
+        overlay = smoke.wait_for(lambda: smoke.find('AskPane · 区域截图', pid), 'Native region selector did not appear')
         api.wait_text(overlay, '拖动选区，或按 Enter 选择居中区域。')
         timing['consent_to_selector_seconds'] = round(time.perf_counter() - consent_returned, 3)
         assert not smoke.user.IsWindowVisible(hwnd), 'Assistant was visible alongside its capture overlay'
@@ -812,7 +812,7 @@ def verify_shortcut_restart(api, args, env):
     for key in (0x78, 0x79):
         assert user.RegisterHotKey(None, 938, 3, key), 'An owned global shortcut remained registered after exit'
         assert user.UnregisterHotKey(None, 938)
-    with smoke.prepare_reader() as reader, api.subprocess.Popen([str(args.bundle / 'naiwa-modern.exe')], env=env, cwd=args.bundle,
+    with smoke.prepare_reader() as reader, api.subprocess.Popen([str(args.bundle / 'AskPane.exe')], env=env, cwd=args.bundle,
                               creationflags=api.subprocess.CREATE_NO_WINDOW) as app:
         try:
             with perf.ProcessTrace(app.pid) as trace:

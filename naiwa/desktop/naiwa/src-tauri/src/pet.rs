@@ -122,6 +122,9 @@ pub(crate) async fn pet_demo(
     if guard.is_none() {
         match action {
             Action::Status => return Ok(Status::disconnected()),
+            Action::Start if !cfg!(any(test, feature = "private-pet")) => {
+                return Err(Error::Exited)
+            }
             Action::Start => {
                 let path = bundled(&["sidecars", "pet", "奶蛙桌宠.exe"])?;
                 *guard = Some(Session::launch(&path).await?);
@@ -476,7 +479,7 @@ impl Session {
                 let theme = if dark { "dark" } else { "light" };
                 self.call(
                     "bubble.show",
-                    json!({"theme":theme,"blocks":[{"type":"p","text":"奶蛙助手 · 气泡测试"}]}),
+                    json!({"theme":theme,"blocks":[{"type":"p","text":"AskPane · 气泡测试"}]}),
                 )
                 .await?;
             }
