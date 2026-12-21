@@ -1,7 +1,7 @@
 <p align="center">
   <img src="docs/images/askpane/hero.webp" alt="AskPane — AI Assistant for Windows" width="100%">
 </p>
-<h1 align="center">AskPane</h1>
+<h1 align="center"><img src="docs/images/askpane/app-256.png" width="36" alt=""> AskPane</h1>
 <p align="center">
   <strong>Ask without leaving your flow.</strong><br>
   Bring an AI assistant alongside your work with a keyboard shortcut. Ask about a document, a code snippet or a problem on screen.
@@ -21,9 +21,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/dark.png">
-    <img src="docs/images/askpane/chat.png" width="94%" alt="A conversation with a table, math and code in AskPane">
+    <img src="docs/images/askpane/chat.png" width="94%" alt="Binary search explained in AskPane">
   </picture><br>
-  <sub>AskPane’s React interface running in Chromium with a sample conversation. Native window controls and global shortcuts are available in the Windows app.</sub>
+  <sub>AskPane on Windows 11 at 200% scaling. The example conversation was restored from a local test profile.</sub>
 </p>
 
 Press **Ctrl + Alt + A** to select a passage, correct the recognized text and ask “Why does this work?” Pin AskPane next to the source and keep reading as the answer streams in.
@@ -58,16 +58,24 @@ The banner above is a promotional illustration.
 
 ## A closer look
 
-AskPane’s React interface running in Chromium with a sample conversation. Native window controls and global shortcuts are available in the Windows app.
+Screens from a Windows 11 ARM64 VM running the x64 app. The OCR example uses a synthetic screen and a local test service. Review symbols and formulas before sending.
 
 <table>
 <tr>
-<td width="50%"><strong>New conversation</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="New conversation"></a></td>
+<td width="50%"><strong>First launch</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="First launch"></a></td>
 <td width="50%"><strong>Dark mode</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="Dark mode"></a></td>
 </tr>
 <tr>
-<td width="50%"><strong>Offline dictation settings</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="Offline dictation settings"></a></td>
+<td width="50%"><strong>Review OCR text</strong><br><br><a href="docs/images/askpane/ocr.png"><img src="docs/images/askpane/ocr.png" width="100%" alt="Review OCR text"></a></td>
+<td width="50%"><strong>AI services and models</strong><br><br><a href="docs/images/askpane/models.png"><img src="docs/images/askpane/models.png" width="100%" alt="AI services and models"></a></td>
+</tr>
+<tr>
+<td width="50%"><strong>Local dictation</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="Local dictation"></a></td>
+<td width="50%"><strong>Avatars and personalization</strong><br><br><a href="docs/images/askpane/personal.png"><img src="docs/images/askpane/personal.png" width="100%" alt="Avatars and personalization"></a></td>
+</tr>
+<tr>
 <td width="50%"><strong>Typography and themes</strong><br><br><a href="docs/images/askpane/appearance.png"><img src="docs/images/askpane/appearance.png" width="100%" alt="Typography and themes"></a></td>
+<td width="50%"><strong>About AskPane</strong><br><br><a href="docs/images/askpane/about.png"><img src="docs/images/askpane/about.png" width="100%" alt="About AskPane"></a></td>
 </tr>
 </table>
 

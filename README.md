@@ -1,7 +1,7 @@
 <p align="center">
   <img src="docs/images/askpane/hero.webp" alt="AskPane — AI Assistant for Windows" width="100%">
 </p>
-<h1 align="center">AskPane</h1>
+<h1 align="center"><img src="docs/images/askpane/app-256.png" width="36" alt=""> AskPane</h1>
 <p align="center">
   <strong>随时提问，专注不断。</strong><br>
   按下快捷键，把问题带到眼前。看文档、读代码、解题时，不必来回切换窗口。
@@ -21,9 +21,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/dark.png">
-    <img src="docs/images/askpane/chat.png" width="94%" alt="AskPane 中的会话、表格、公式和代码">
+    <img src="docs/images/askpane/chat.png" width="94%" alt="AskPane 中的二分查找示例对话">
   </picture><br>
-  <sub>AskPane 前端在 Chromium 中的实际运行画面。使用示例会话，Windows 版的窗口按钮和快捷键以客户端为准。</sub>
+  <sub>Windows 11 原生界面，系统缩放 200%。图中为从本机历史恢复的示例对话。</sub>
 </p>
 
 读到一段不懂的内容，按 **Ctrl + Alt + A** 框选，校对识别出的文字，再问一句“这里为什么要这样写？” 你可以把 AskPane 置顶在资料旁，边读边追问。
@@ -58,16 +58,24 @@
 
 ## 看看它能做什么
 
-AskPane 前端在 Chromium 中的实际运行画面。使用示例会话，Windows 版的窗口按钮和快捷键以客户端为准。
+以下为 Windows 11 ARM64 虚拟机运行 x64 应用的窗口实拍。OCR 示例使用合成屏幕和本地验收服务，发送前请校对符号和公式。
 
 <table>
 <tr>
-<td width="50%"><strong>新建对话</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="新建对话"></a></td>
-<td width="50%"><strong>深色阅读</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="深色阅读"></a></td>
+<td width="50%"><strong>首次启动</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="首次启动"></a></td>
+<td width="50%"><strong>深色聊天</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="深色聊天"></a></td>
 </tr>
 <tr>
-<td width="50%"><strong>离线听写设置</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="离线听写设置"></a></td>
+<td width="50%"><strong>截图与本机 OCR 校对</strong><br><br><a href="docs/images/askpane/ocr.png"><img src="docs/images/askpane/ocr.png" width="100%" alt="截图与本机 OCR 校对"></a></td>
+<td width="50%"><strong>AI 服务与模型</strong><br><br><a href="docs/images/askpane/models.png"><img src="docs/images/askpane/models.png" width="100%" alt="AI 服务与模型"></a></td>
+</tr>
+<tr>
+<td width="50%"><strong>本地听写设置</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="本地听写设置"></a></td>
+<td width="50%"><strong>头像与个性化</strong><br><br><a href="docs/images/askpane/personal.png"><img src="docs/images/askpane/personal.png" width="100%" alt="头像与个性化"></a></td>
+</tr>
+<tr>
 <td width="50%"><strong>字号与主题</strong><br><br><a href="docs/images/askpane/appearance.png"><img src="docs/images/askpane/appearance.png" width="100%" alt="字号与主题"></a></td>
+<td width="50%"><strong>关于 AskPane</strong><br><br><a href="docs/images/askpane/about.png"><img src="docs/images/askpane/about.png" width="100%" alt="关于 AskPane"></a></td>
 </tr>
 </table>
 
