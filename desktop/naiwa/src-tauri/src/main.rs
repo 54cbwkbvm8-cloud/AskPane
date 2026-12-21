@@ -200,6 +200,7 @@ fn main() {
             history::chat_history,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
+            avatar::personal::chat_personalization,
             voice::voice,
             browser::official_browser,
             attachments::attachment_manage,

@@ -29,6 +29,7 @@
     "allow-chat-history",
     "allow-appearance-preferences",
     "allow-profile-avatar",
+    "allow-chat-personalization",
     "allow-voice",
     "allow-official-browser",
     "allow-attachment-manage"

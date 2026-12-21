@@ -15,7 +15,7 @@ own_window_mouse = runpy.run_path(str(Path(__file__).with_name('native-navigatio
 
 
 @contextmanager
-def synthetic_desktop(smoke, app):
+def synthetic_desktop(smoke, app, *, study=False):
     user, w = smoke.user, smoke.w
     assert user.GetSystemMetrics(80) == 1, 'The pixel fixture requires one synthetic test display'
     monitor = user.MonitorFromWindow(app, 2)
@@ -72,6 +72,21 @@ def synthetic_desktop(smoke, app):
                         complete = False
                 finally:
                     gdi.DeleteObject(brush)
+            if study:
+                # A known high-contrast question, drawn before any screen read.
+                gdi.CreateFontW.argtypes = (ctypes.c_int,) * 13 + (w.LPCWSTR,)
+                gdi.CreateFontW.restype = w.HANDLE
+                gdi.SelectObject.argtypes = (w.HDC, w.HANDLE)
+                gdi.SelectObject.restype = w.HANDLE
+                gdi.TextOutW.argtypes = (w.HDC, ctypes.c_int, ctypes.c_int, w.LPCWSTR, ctypes.c_int)
+                font = gdi.CreateFontW(-48, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 3, 0, 'Microsoft YaHei')
+                old = gdi.SelectObject(dc, font)
+                try:
+                    for row, line in enumerate(('数学练习 Math', 'x = 24, y = 36', '求 x + y')):
+                        complete &= bool(gdi.TextOutW(dc, 80, 100 + 72 * row, line, len(line)))
+                finally:
+                    gdi.SelectObject(dc, old)
+                    gdi.DeleteObject(font)
             flushed = gdi.GdiFlush()
             if user.EndPaint(hwnd, ctypes.byref(ps)) and complete and flushed:
                 painted.set()

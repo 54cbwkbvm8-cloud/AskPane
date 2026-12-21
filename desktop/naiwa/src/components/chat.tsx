@@ -33,9 +33,9 @@ export function StreamingIndicator() {
   return <span className="streaming-indicator" role="status">正在生成<span aria-hidden="true">…</span></span>
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions }: { message: Message; streaming: boolean; actions?: Actions }) {
+export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions, avatar }: { avatar?: string | null; message: Message; streaming: boolean; actions?: Actions }) {
   return <article className="message assistant" aria-label="奶蛙助手">
-    <Avatar /><div className="answer">
+    <Avatar src={avatar ?? undefined} /><div className="answer">
       <div className="message-byline"><strong>奶蛙助手</strong>{streaming && message.body && <StreamingIndicator />}</div>
       <div className="bubble">
         {message.body ? <Suspense fallback={<div className="message-fallback">{message.body}</div>}><Markdown text={message.body} /></Suspense> : streaming ? <ThinkingIndicator /> : null}
@@ -48,10 +48,10 @@ export const AssistantMessage = memo(function AssistantMessage({ message, stream
   </article>
 })
 
-export const ChatMessage = memo(function ChatMessage({ message, streaming = false, userAvatar, onEdit, onRegenerate, onRemove }: { message: Message; streaming?: boolean; userAvatar?: string | null; onEdit?: (id: number) => void; onRegenerate?: (id: number) => void; onRemove?: (id: number) => void }) {
+export const ChatMessage = memo(function ChatMessage({ message, streaming = false, assistantAvatar, userAvatar, onEdit, onRegenerate, onRemove }: { message: Message; streaming?: boolean; assistantAvatar?: string | null; userAvatar?: string | null; onEdit?: (id: number) => void; onRegenerate?: (id: number) => void; onRemove?: (id: number) => void }) {
   const remove = onRemove && (() => onRemove(message.id))
   return message.author === 'assistant'
-    ? <AssistantMessage message={message} streaming={streaming} actions={{ remove, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
+    ? <AssistantMessage avatar={assistantAvatar} message={message} streaming={streaming} actions={{ remove, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
     : <UserMessage message={message} avatar={userAvatar} actions={{ remove, edit: onEdit && (() => onEdit(message.id)) }} />
 })
 

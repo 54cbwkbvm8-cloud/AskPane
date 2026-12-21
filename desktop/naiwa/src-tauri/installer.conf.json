@@ -1,4 +1,5 @@
 {
+  "productName": "奶蛙的荣光 RC",
   "bundle": {
     "active": true,
     "targets": ["nsis"],
@@ -12,7 +13,8 @@
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false,
         "compression": "lzma",
-        "installerIcon": "app.ico"
+        "installerIcon": "app.ico",
+        "uninstallerIcon": "app.ico"
       }
     }
   }

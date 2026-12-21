@@ -1,3 +1,4 @@
+import { PersonalSettings, type Personal } from '../components/personal'
 import { VoiceSettings } from '../components/voice'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -30,6 +31,10 @@ type SettingsProps = {
   setEmphasis: (value: Emphasis) => void
   fontScale: number
   setFontScale: (value: number) => void
+  personal: Personal | null
+  onPersonal: (value: Personal | null) => void
+  assistantAvatar: string | null
+  onAssistantChange: (value: string | null) => void
   userAvatar: string | null
   onAvatarChange: (value: string | null) => void
 }
@@ -188,7 +193,7 @@ function AiPreferences({ category, aiStatus, onSaved }: {
       {models && <SettingsRow title={saved.compatible_origin ? "OpenAI 兼容接口" : "DeepSeek 官方 API"} description={saved.origin}><Badge>{saved.compatible_origin ? "仅文字" : "官方"}</Badge></SettingsRow>}
       <form onSubmit={saveSettings} noValidate>
         {models ? <>
-          <SettingsRow id="ai-address" title="API 地址" description="兼容服务仅支持公网 HTTPS 域名，可带 /v1。问题和上下文会交给该服务，请先确认可信。">
+          <SettingsRow id="ai-address" title="API 地址" description="兼容服务仅支持公网 HTTPS 域名，可带 /v1。对话上下文也会发送给该服务，切换前建议新建会话。">
             <Input aria-labelledby="ai-address" autoComplete="off" spellCheck={false} maxLength={260}
               value={current.address} disabled={working} onChange={event => update('address', event.target.value)} />
           </SettingsRow>
@@ -384,7 +389,7 @@ function LoginPreference() {
 }
 
 export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus, onKeySaved, historyEnabled, restoreLast, onHistory, onDeleteSavedHistory,
-  emphasis, setEmphasis, fontScale, setFontScale, userAvatar, onAvatarChange, startCategory }: SettingsProps) {
+  emphasis, setEmphasis, fontScale, setFontScale, personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory }: SettingsProps) {
   const [category, setCategory] = useState(startCategory ?? 'appearance')
   const [options, setOptions] = useState({ topmost: true, passive: false, compact: false, close_to_tray: true, restore_position: true, opacity: 100 })
   const [transparency, setTransparency] = useState(100)
@@ -475,8 +480,8 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
           <SettingsRow key={key} id={`label-${key}`} title={name} description={description}>
             <Switch aria-labelledby={`label-${key}`} disabled={!native} checked={options[key]} onCheckedChange={enabled => void toggle(key, enabled)} />
           </SettingsRow>)}
-        <SettingsRow title="窗口不透明度" description={`当前 ${options.opacity}%`}>
-          <Input type="range" aria-label="窗口不透明度" min={70} max={100} step={1} value={transparency} disabled={!native || working}
+        <SettingsRow title="窗口不透明度" description={`背景 ${options.opacity}% · 文字和控件保持清晰`}>
+          <Input type="range" aria-label="窗口不透明度" min={20} max={100} step={1} value={transparency} disabled={!native || working}
             onChange={event => setTransparency(event.currentTarget.valueAsNumber)} />
           <Button disabled={!native || working || options.opacity === transparency} onClick={() => {
             setWorking(true)
@@ -499,13 +504,14 @@ export function Settings({ theme, setTheme, reduced, setReduced, dark, aiStatus,
         </SettingsRow>
       </SettingsSection>}
       {category === 'personal' && <SettingsSection title="头像">
-        <SettingsRow title="奶蛙助手" description="应用品牌头像"><Avatar /></SettingsRow>
+        <SettingsRow title="奶蛙头像" description="仅用于聊天回复，不改变应用图标和桌宠。"><ProfileAvatar assistant image={assistantAvatar} onChange={onAssistantChange} /></SettingsRow>
         <SettingsRow title="用户头像" description="从本机选择图片作为用户头像。"><ProfileAvatar image={userAvatar} onChange={onAvatarChange} /></SettingsRow>
       </SettingsSection>}
+      {category === 'personal' && native && <PersonalSettings saved={personal} onChange={onPersonal} />}
       {category === 'privacy' && <HistoryPreferences historyEnabled={historyEnabled} restoreLast={restoreLast} onHistory={onHistory} onDeleteSavedHistory={onDeleteSavedHistory} />}
       {category === 'about' && <SettingsSection title="应用信息">
         <SettingsRow title="奶蛙的荣光" description="超级奶蛙助手 · Windows 桌面客户端"><Avatar /></SettingsRow>
-        <SettingsRow title="当前版本" description={`v${version}`} />
+        <SettingsRow title="当前版本" description={`v${version} RC`} />
       </SettingsSection>}
       {notice && <p className="setting-notice" role="status">{notice}</p>}
     </div>

@@ -30,7 +30,7 @@ function Invoke-SyntheticRemoval {
 New-Item -ItemType Directory "$folder\personalization" | Out-Null
 $files=@('history-v1.sqlite3','history-v1.sqlite3-wal','history-v1.sqlite3-shm',
     'history-v1.sqlite3-journal','appearance-v1.json','window-policy-v1.json',
-    'shortcuts-v1.json','personalization\user-avatar.png')
+    'shortcuts-v1.json','personalization\user-avatar.png','personalization\assistant-avatar.png','personalization\chat-style-v1.json')
 foreach($name in $files){Set-Content "$folder\$name" 'sample'}
 Set-Content "$folder\other.txt" 'untouched'
 Invoke-SyntheticRemoval
@@ -38,8 +38,10 @@ foreach($name in $files){if(Test-Path "$folder\$name"){throw 'Owned item not rem
 if((Get-Content "$folder\other.txt") -ne 'untouched'){throw 'Unexpected deletion'}
 # Keep the sentinel intact on a directory junction and on a repeated removal.
 Rename-Item "$folder\personalization" 'empty'
+Set-Content "$outside\assistant-avatar.png" 'outside'
 Set-Content "$outside\user-avatar.png" 'outside'
 New-Item -ItemType Junction -Path "$folder\personalization" -Target $outside | Out-Null
 Invoke-SyntheticRemoval
+if((Get-Content "$outside\assistant-avatar.png") -ne 'outside'){throw 'Junction was followed'}
 if((Get-Content "$outside\user-avatar.png") -ne 'outside'){throw 'Junction was followed'}
 Write-Output 'PASS fixed files, unrelated file, repeated request and junction protection'

@@ -1,3 +1,5 @@
+import { Wallpaper, readStyle, type Personal } from '../components/personal'
+import { OcrReview, appendExtract } from '../components/ocr-review'
 import { VoiceDialog } from '../components/voice'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
@@ -65,6 +67,14 @@ export function App() {
   const capture = useCapture(setNotice)
   const [captureDisplay, setCaptureDisplay] = useState<string | null>(null)
   const [recognized, setRecognized] = useState<string | null>(null)
+  const reviewSession = useRef(0)
+  const [originalText, setOriginalText] = useState('')
+  function closeReview() {
+    ++reviewSession.current
+    setOriginalText('')
+    setRecognized(null)
+    setPictureOpen(false)
+  }
   const [pictureOpen, setPictureOpen] = useState(false)
   const { messages, busy } = chat
   const [chatAction, setChatAction] = useState<ChatAction | null>(null)
@@ -114,12 +124,32 @@ export function App() {
     void appearancePreferences(value).then(saved => { if (saved) setAppearance(saved) })
       .catch(error => setNotice(safeMessage(error))).finally(() => { appearancePending.current = false })
   }
+  const [personal, setPersonal] = useState<Personal | null>(null)
+  useEffect(() => {
+    if (!native) return
+    let live = true
+    void readStyle().then(style => { if (live) setPersonal(style) })
+      .catch(error => { if (live) setNotice(safeMessage(error)) })
+    return () => { live = false }
+  }, [])
+  const [assistantAvatar, setAssistantAvatar] = useState<string | null>(null)
   const [userAvatar, setUserAvatar] = useState<string | null>(null)
   useEffect(() => {
     if (!native) return
     let live = true
-    void loadProfileAvatar().then(image => { if (live) setUserAvatar(image) })
-      .catch(error => { if (live) setNotice(safeMessage(error)) })
+    // The two reads share the native file picker lock.
+    async function restoreAvatars() {
+      for (const assistant of [false, true]) {
+        if (!live) return
+        try {
+          const image = await loadProfileAvatar(assistant)
+          if (live) (assistant ? setAssistantAvatar : setUserAvatar)(image)
+        } catch (error) {
+          if (live) setNotice(safeMessage(error))
+        }
+      }
+    }
+    void restoreAvatars()
     return () => { live = false }
   }, [])
   useEffect(() => { saveAppearance(globalThis.localStorage, theme, lessMotion) }, [theme, lessMotion])
@@ -274,8 +304,7 @@ export function App() {
       void performPet('dismiss', false).catch(() => undefined)
       if (capture.picture || capture.pending) void capture.remove()
     }
-    setRecognized(null)
-    setPictureOpen(false)
+    closeReview()
     setVoiceOpen(false)
     setNotice('')
   }
@@ -408,7 +437,7 @@ export function App() {
     <motion.div initial={window && !reduced ? { opacity: 0, scale: 0.98 } : false} animate={shellMotion} className="shell" data-native={window ? 'yes' : undefined}>
       {window && resizeDirections.map(direction => <div aria-hidden="true" key={direction} className={`resize resize-${direction.toLowerCase()}`}
         onPointerDown={event => { if (event.button === 0) runWindowAction(() => window.startResizeDragging(direction)) }} />)}
-      <WindowTitleBar sidebar={narrow ? drawer : sidebar} onSidebar={() => narrow ? setDrawer(value => !value) : setSidebar(value => !value)}
+      <WindowTitleBar title={personal?.style.title} sidebar={narrow ? drawer : sidebar} onSidebar={() => narrow ? setDrawer(value => !value) : setSidebar(value => !value)}
         toggleRef={sidebarToggle} actions={window ? {
           maximize: () => runWindowAction(() => window.toggleMaximize()), minimize: () => runWindowAction(() => window.minimize()),
           close: () => runWindowAction(closeWindow),
@@ -433,6 +462,7 @@ export function App() {
                   <h1>{topic}</h1>{messages.length > 0 && <Button variant="ghost" onClick={() => setChatAction({ kind: 'clear_messages' })}>清空当前会话</Button>}<ConnectionStatus state={busy ? 'busy' : 'idle'}>{native ? serviceLabel : '浏览器验证 · 合成答案'}</ConnectionStatus>
                 </div></header>
                 <div className="chat-body">
+                  <Wallpaper saved={personal} />
                   <div className="conversation" ref={list} aria-label="对话内容" role="region" tabIndex={0}
                     onScroll={event => {
                       const node = event.currentTarget
@@ -441,16 +471,20 @@ export function App() {
                       setAwayFromBottom(!atEnd)
                     }}>
                     <div className="column message-list" data-empty={!messages.length}>
-                      {messages.length > 0 ? messages.map(message => <ChatMessage key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
+                      {messages.length > 0 ? messages.map(message => <ChatMessage assistantAvatar={assistantAvatar} key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
                           onEdit={busy ? undefined : editMessage} onRegenerate={busy ? undefined : regenerate} onRemove={busy ? undefined : removeMessage} />)
                         : native && aiStatus?.credential === 'missing'
                           ? <EmptyState title="欢迎使用超级奶蛙助手">
                             <div className="welcome-setup">
-                              <p>在线问答需要对应服务的 API Key。发送问题或测试连接时，服务商可能收费。</p>
+                              <p>配置 API Key 后即可在线提问。发送问题或测试连接可能产生费用。</p>
                               <Button variant="primary" onClick={() => { setSettingsStart('models'); navigate('settings') }}>
                                 配置 AI 服务<Icon name="chevron" />
                               </Button>
-                              <small>截图提取文字和离线转写无需 API Key。</small>
+                              <div className="welcome-prompts">
+                                <Button disabled={capture.pending} onClick={() => { setCaptureDisplay(null); void capture.open('region') }}><Icon name="capture" />截图提取文字</Button>
+                                <Button onClick={() => { setSettingsStart('voice'); navigate('settings') }}><Icon name="mic" />配置离线语音</Button>
+                              </div>
+                              <small>本机文字识别和离线转写无需 API Key。</small>
                             </div>
                           </EmptyState>
                           : <EmptyState title="今天想聊什么？"><div className="welcome-prompts">
@@ -482,9 +516,9 @@ export function App() {
                   </Composer>
                 </div>
               </>}
-              {page === 'settings' && <Settings key={settingsStart} startCategory={settingsStart} theme={theme} setTheme={choice => applyAppearance({ theme: choice })} reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={mode === 'dark'} aiStatus={aiStatus}
+              {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={settingsStart} startCategory={settingsStart} theme={theme} setTheme={choice => applyAppearance({ theme: choice })} reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={mode === 'dark'} aiStatus={aiStatus}
                 emphasis={emphasis} setEmphasis={choice => applyAppearance({ emphasis: choice })} fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
-                userAvatar={userAvatar} onAvatarChange={setUserAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
+                userAvatar={userAvatar} onAvatarChange={setUserAvatar} assistantAvatar={assistantAvatar} onAssistantChange={setAssistantAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
                 onHistory={async (enabled, restoreLast) => {
                   const changed = await chat.setPreferences(enabled, restoreLast)
                   if (changed && enabled !== chat.historyEnabled) discardDraft()
@@ -534,22 +568,29 @@ export function App() {
         </div>
       </Dialog>}
       {capture.picture && pictureOpen && <Dialog open title="图片预览" description="提取文字在本机进行。只有单独确认图片提问才会发送整张图片，普通发送不含图片。"
-        onOpenChange={open => { setPictureOpen(open); if (!open) setRecognized(null) }}
+        onOpenChange={open => { if (!open) closeReview() }}
         actions={<>
-          <Button disabled={capture.pending} onClick={() => void capture.process('extract', setRecognized)}>本机提取文字</Button>
-          {recognized !== null && <Button disabled={!recognized.trim() || !inputFits(draft + recognized)} onClick={() => {
-            setDraft(value => value + recognized); setRecognized(null); setPictureOpen(false)
+          {recognized === null && <Button disabled={capture.pending} onClick={() => {
+            const session = ++reviewSession.current
+            void capture.process('extract', text => {
+              if (session !== reviewSession.current) return
+              setOriginalText(text)
+              setRecognized(text)
+            })
+          }}>{capture.pending ? '处理中…' : '本机提取文字'}</Button>}
+          {recognized !== null && <Button disabled={!recognized.trim() || !inputFits(appendExtract(draft, recognized))} onClick={() => {
+            setDraft(appendExtract(draft, recognized)); closeReview(); requestAnimationFrame(() => editor.current?.focus())
           }}>填入输入框</Button>}
           {aiStatus?.images && <Button variant="primary" disabled={busy || invalid || chat.mutating || chat.loading || capture.pending || attachments.items.length > 0}
             onClick={() => void capture.process('authorize', grant => {
               if (submit(undefined, grant)) {
-                capture.forget(); setRecognized(null); setPictureOpen(false)
+                capture.forget(); closeReview()
               }
             })}>随问题发送图片</Button>}
         </>}>
         <img className="capture-expanded" src={capture.picture.url} alt="待处理图片" />
-        {recognized !== null && <Textarea aria-label="本机识别结果" value={recognized} onChange={event => setRecognized(event.target.value)} />}
-        {recognized !== null && !inputFits(draft + recognized) && <p role="status">请精简文字后再填入。</p>}
+        {recognized !== null && <OcrReview original={originalText} value={recognized} change={setRecognized} />}
+        {recognized !== null && !inputFits(appendExtract(draft, recognized)) && <p role="status">请精简文字后再填入。</p>}
         <p className="muted">{aiStatus?.images ? attachments.items.length ? '请先移除普通附件，再发送图片。' : '图片提问将使用当前输入框的问题，可能产生费用。' : '当前模型未确认支持图片输入，可提取文字后编辑发送。'}</p>
       </Dialog>}
       {attachmentDetail && <Dialog open title="附件详情" description={attachmentDetail.name}
@@ -559,7 +600,7 @@ export function App() {
           <Button variant="primary" onClick={() => void attachments.retry(attachmentDetail.id)}>重试解析</Button>
         </> : undefined}>
         <p>{describeAttachment(attachmentDetail)} · {attachmentDetail.size_bytes?.toLocaleString() ?? '—'} 字节</p>
-        {attachmentDetail.kind === 'image' && <p>当前版本只发送文件名、格式和大小，不读取图片文字或像素内容。</p>}
+        {attachmentDetail.kind === 'image' && <p>普通附件只发送文件名、格式和大小。要提取文字或识别图片，请使用截图菜单中的「从本地选择图片」。</p>}
         {attachmentDetail.estimated_tokens !== null && <p>预计附件内容约 {attachmentDetail.estimated_tokens.toLocaleString()} tokens</p>}
         {attachmentDetail.preview && <pre className="attachment-excerpt">{attachmentDetail.preview}</pre>}
       </Dialog>}

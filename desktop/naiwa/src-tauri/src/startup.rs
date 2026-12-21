@@ -9,7 +9,7 @@ use winreg::{
 };
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const PRODUCT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\奶蛙的荣光";
+const PRODUCT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\奶蛙的荣光 RC";
 const NAME: &str = "NaiwaGlory";
 static OPERATION: Mutex<()> = Mutex::new(());
 

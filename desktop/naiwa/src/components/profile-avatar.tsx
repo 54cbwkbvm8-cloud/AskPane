@@ -18,15 +18,15 @@ const imagePattern = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
 const maxImageUrl = 3_200_000
 const isPng = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= maxImageUrl && imagePattern.test(value)
-const avatarRequest = (request: Request) => invoke<Reply>('profile_avatar', { request })
+const avatarRequest = (request: Request, assistant = false) => invoke<Reply>('profile_avatar', assistant ? { request, assistant } : { request })
 
 function currentImage(reply: Reply): string | null {
   if (reply.kind !== 'current' || (reply.image !== null && !isPng(reply.image))) throw 'protocol'
   return reply.image
 }
 
-export async function loadProfileAvatar() {
-  return native ? currentImage(await avatarRequest({ kind: 'load' })) : null
+export async function loadProfileAvatar(assistant = false) {
+  return native ? currentImage(await avatarRequest({ kind: 'load' }, assistant)) : null
 }
 
 function cropFor(draft: Draft, position: Position): Crop {
@@ -44,7 +44,7 @@ function validDraft(reply: Reply): reply is Draft {
     && reply.width * reply.height <= 24_000_000 && isPng(reply.preview)
 }
 
-export function ProfileAvatar({ image, onChange }: { image: string | null; onChange: (value: string | null) => void }) {
+export function ProfileAvatar({ image, onChange, assistant = false }: { assistant?: boolean; image: string | null; onChange: (value: string | null) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -57,9 +57,9 @@ export function ProfileAvatar({ image, onChange }: { image: string | null; onCha
     alive.current = true
     return () => {
       alive.current = false
-      if (pendingToken.current) void avatarRequest({ kind: 'discard', token: pendingToken.current }).catch(() => {})
+      if (pendingToken.current) void avatarRequest({ kind: 'discard', token: pendingToken.current }, assistant).catch(() => {})
     }
-  }, [])
+  }, [assistant])
 
   useEffect(() => {
     if (!pending && restorePickFocus.current) {
@@ -72,11 +72,11 @@ export function ProfileAvatar({ image, onChange }: { image: string | null; onCha
     setPending(true)
     setNotice('')
     try {
-      const reply = await avatarRequest({ kind: 'pick' })
+      const reply = await avatarRequest({ kind: 'pick' }, assistant)
       if (reply.kind === 'dismissed') return
       if (!validDraft(reply)) throw 'protocol'
       if (!alive.current) {
-        await avatarRequest({ kind: 'discard', token: reply.token })
+        await avatarRequest({ kind: 'discard', token: reply.token }, assistant)
         return
       }
       pendingToken.current = reply.token
@@ -96,7 +96,7 @@ export function ProfileAvatar({ image, onChange }: { image: string | null; onCha
     setNotice('')
     setPending(true)
     try {
-      await avatarRequest({ kind: 'discard', token: draft.token })
+      await avatarRequest({ kind: 'discard', token: draft.token }, assistant)
     } catch (error) {
       if (alive.current) setNotice(safeMessage(error))
     } finally {
@@ -108,7 +108,7 @@ export function ProfileAvatar({ image, onChange }: { image: string | null; onCha
     setPending(true)
     setNotice('')
     try {
-      const saved = currentImage(await avatarRequest(request))
+      const saved = currentImage(await avatarRequest(request, assistant))
       pendingToken.current = null
       onChange(saved)
       if (alive.current) {
@@ -124,9 +124,9 @@ export function ProfileAvatar({ image, onChange }: { image: string | null; onCha
   }
 
   return <div className="profile-avatar">
-    {isPng(image) ? <span className="ui-avatar"><img src={image} alt="当前用户头像" /></span> : <Avatar user />}
-    <Button ref={pickButton} disabled={!native || pending} onClick={() => void choose()}>选择图片</Button>
-    <Button disabled={!native || pending} onClick={() => void write({ kind: 'reset' })}>恢复默认</Button>
+    {isPng(image) ? <span className="ui-avatar"><img src={image} alt={assistant ? '当前奶蛙头像' : '当前用户头像'} /></span> : <Avatar user={!assistant} />}
+    <Button aria-label={assistant ? '选择奶蛙头像' : undefined} ref={pickButton} disabled={!native || pending} onClick={() => void choose()}>选择图片</Button>
+    <Button aria-label={assistant ? '恢复默认奶蛙头像' : undefined} disabled={!native || pending} onClick={() => void write({ kind: 'reset' })}>恢复默认</Button>
     {notice && !draft && <p role="status" className="profile-avatar-status">{notice}</p>}
     <Dialog.Root open={draft !== null} onOpenChange={open => { if (!open) void dismiss() }}>
       {draft && <Dialog.Portal>

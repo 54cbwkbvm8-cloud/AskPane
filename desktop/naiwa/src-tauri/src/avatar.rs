@@ -1,3 +1,4 @@
+pub mod personal;
 use crate::error::Error;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{
@@ -26,11 +27,13 @@ const PREVIEW_EDGE: u32 = 768;
 const DISPLAY_EDGE: u32 = 256;
 const DRAFT_TTL: Duration = Duration::from_secs(600);
 const AVATAR_FILE: &str = "user-avatar.png";
+const ASSISTANT_FILE: &str = "assistant-avatar.png";
 
 #[derive(Default)]
 pub struct AvatarStore {
     request: tokio::sync::Mutex<()>,
     draft: Arc<Mutex<Option<Draft>>>,
+    assistant_draft: Arc<Mutex<Option<Draft>>>,
 }
 
 struct Draft {
@@ -77,13 +80,19 @@ pub async fn profile_avatar(
     window: WebviewWindow,
     store: State<'_, AvatarStore>,
     request: Request,
+    assistant: Option<bool>,
 ) -> Result<Reply, Error> {
     if window.label() != "main" {
         return Err(Error::Identity);
     }
     let _request = store.request.try_lock().map_err(|_| Error::Busy)?;
     let directory = crate::ui_preferences::directory(window.app_handle())?.join("personalization");
-    let draft = Arc::clone(&store.draft);
+    // Neither paths nor draft tokens are shared between the two identities.
+    let (file, draft) = if assistant.unwrap_or(false) {
+        (ASSISTANT_FILE, Arc::clone(&store.assistant_draft))
+    } else {
+        (AVATAR_FILE, Arc::clone(&store.draft))
+    };
     let selected = if matches!(request, Request::Pick {}) {
         let mut paths = pick_avatar(window).await?;
         paths.pop()
@@ -92,7 +101,7 @@ pub async fn profile_avatar(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let mut draft = draft.lock().map_err(|_| Error::Io)?;
-        apply(&directory, &mut draft, request, selected)
+        apply(&directory.join(file), &mut draft, request, selected)
     })
     .await
     .map_err(|_| Error::Io)?
@@ -102,7 +111,7 @@ pub async fn profile_avatar(
 async fn pick_avatar(window: WebviewWindow) -> Result<Vec<PathBuf>, Error> {
     crate::file_picker::select_files(
         window,
-        "选择用户头像",
+        "选择头像图片",
         "图片文件\0*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif\0",
         false,
     )
@@ -115,15 +124,13 @@ async fn pick_avatar(_: WebviewWindow) -> Result<Vec<PathBuf>, Error> {
 }
 
 fn apply(
-    directory: &Path,
+    file: &Path,
     draft: &mut Option<Draft>,
     request: Request,
     selected: Option<PathBuf>,
 ) -> Result<Reply, Error> {
     match request {
-        Request::Load {} => Ok(Reply::Current {
-            image: load(directory)?,
-        }),
+        Request::Load {} => Ok(Reply::Current { image: load(file)? }),
         Request::Pick {} => {
             *draft = None;
             if let Some(path) = selected {
@@ -139,7 +146,7 @@ fn apply(
                 .ok_or(Error::BadInput)?;
             let image = crop_avatar(&chosen.source, crop)?;
             let display = image_url(&image, DISPLAY_EDGE)?;
-            write_master(directory, &image)?;
+            write_master(file, &image)?;
             *draft = None;
             Ok(Reply::Current {
                 image: Some(display),
@@ -152,7 +159,7 @@ fn apply(
             Ok(Reply::Dismissed)
         }
         Request::Reset {} => {
-            match fs::remove_file(directory.join(AVATAR_FILE)) {
+            match fs::remove_file(file) {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(_) => return Err(Error::Io),
@@ -336,25 +343,23 @@ fn image_url(image: &RgbaImage, longest: u32) -> Result<String, Error> {
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
-fn write_master(directory: &Path, image: &RgbaImage) -> Result<(), Error> {
+fn write_master(file: &Path, image: &RgbaImage) -> Result<(), Error> {
+    let directory = file.parent().ok_or(Error::BadInput)?;
     fs::create_dir_all(directory).map_err(|_| Error::Io)?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|_| Error::Io)?;
     png(image, &mut temporary)?;
     temporary.as_file().sync_all().map_err(|_| Error::Io)?;
-    temporary
-        .persist(directory.join(AVATAR_FILE))
-        .map_err(|_| Error::Io)?;
+    temporary.persist(file).map_err(|_| Error::Io)?;
     Ok(())
 }
 
-fn load(directory: &Path) -> Result<Option<String>, Error> {
-    let path = directory.join(AVATAR_FILE);
-    match fs::symlink_metadata(&path) {
+fn load(file: &Path) -> Result<Option<String>, Error> {
+    match fs::symlink_metadata(file) {
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(Error::Io),
     }
-    let bytes = read_file(&path, MASTER_BYTES)?;
+    let bytes = read_file(file, MASTER_BYTES)?;
     let image = decode(
         &bytes,
         Some(ImageFormat::Png),
@@ -402,10 +407,26 @@ mod tests {
     }
 
     #[test]
+    fn assistant_persists_and_resets_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join(AVATAR_FILE);
+        let assistant = dir.path().join(ASSISTANT_FILE);
+        let make = |c| RgbaImage::from_pixel(MASTER_EDGE, MASTER_EDGE, Rgba([c, 0, 0, 255]));
+        write_master(&user, &make(10)).unwrap();
+        let original = load(&user).unwrap().unwrap();
+        write_master(&assistant, &make(90)).unwrap();
+        assert_ne!(original, load(&assistant).unwrap().unwrap());
+        apply(&assistant, &mut None, Request::Reset {}, None).unwrap();
+        assert!(load(&assistant).unwrap().is_none());
+        assert_eq!(original, load(&user).unwrap().unwrap());
+    }
+
+    #[test]
     fn atomic_replacement_reload_and_reset_use_fixed_asset() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
-        assert!(load(directory).unwrap().is_none());
+        let path = directory.join(AVATAR_FILE);
+        assert!(load(&path).unwrap().is_none());
         let source = RgbaImage::from_pixel(8, 4, Rgba([0, 255, 0, 255]));
         let mut draft = Some(Draft {
             token: "a".repeat(32),
@@ -418,7 +439,7 @@ mod tests {
             edge: 4,
         };
         let saved = apply(
-            directory,
+            &path,
             &mut draft,
             Request::Save {
                 token: "a".repeat(32),
@@ -435,11 +456,10 @@ mod tests {
         };
         assert!(display.starts_with("data:image/png;base64,"));
         assert!(draft.is_none());
-        assert_eq!(load(directory).unwrap(), Some(display));
-        let path = directory.join(AVATAR_FILE);
+        assert_eq!(load(&path).unwrap(), Some(display));
         let original = fs::read(&path).unwrap();
         assert!(apply(
-            directory,
+            &path,
             &mut draft,
             Request::Save {
                 token: "a".repeat(32),
@@ -450,11 +470,11 @@ mod tests {
         .is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
         let new_image = RgbaImage::from_pixel(MASTER_EDGE, MASTER_EDGE, Rgba([255, 0, 0, 255]));
-        write_master(directory, &new_image).unwrap();
+        write_master(&path, &new_image).unwrap();
         assert_ne!(fs::read(&path).unwrap(), original);
         assert_eq!(directory.read_dir().unwrap().count(), 1);
-        apply(directory, &mut draft, Request::Reset {}, None).unwrap();
-        assert!(load(directory).unwrap().is_none());
+        apply(&path, &mut draft, Request::Reset {}, None).unwrap();
+        assert!(load(&path).unwrap().is_none());
         assert_eq!(directory.read_dir().unwrap().count(), 0);
     }
 

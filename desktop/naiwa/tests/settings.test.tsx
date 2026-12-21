@@ -32,7 +32,7 @@ function setup(historyEnabled = false) {
     aiStatus={null} onKeySaved={onKeySaved} historyEnabled={historyEnabled} restoreLast={true} onHistory={onHistory}
     onDeleteSavedHistory={onDeleteSavedHistory}
     emphasis="lighter" setEmphasis={vi.fn()} fontScale={100} setFontScale={vi.fn()}
-    userAvatar={null} onAvatarChange={vi.fn()} />)
+    personal={null} onPersonal={vi.fn()} assistantAvatar={null} onAssistantChange={vi.fn()} userAvatar={null} onAvatarChange={vi.fn()} />)
   return { onHistory, onKeySaved, onDeleteSavedHistory }
 }
 

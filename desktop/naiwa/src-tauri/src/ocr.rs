@@ -113,6 +113,19 @@ mod tests {
     }
 
     #[test]
+    fn mixed_study_sheet() {
+        let result = super::extract(include_bytes!("fixtures/ocr-study.png")).unwrap();
+        let flat = result.replace(' ', "").to_lowercase();
+        assert!(result.lines().count() >= 4);
+        for token in ["math", "24", "36", "120", "150", "return", "+"] {
+            assert!(
+                flat.contains(token),
+                "missing {token} in synthetic exercise"
+            );
+        }
+    }
+
+    #[test]
     fn multiline_exercise() {
         let text = super::extract(include_bytes!("fixtures/ocr-lines.png")).unwrap();
         let normalized = text.replace(' ', "").to_lowercase();

@@ -267,7 +267,7 @@ def run_workspace(api, args, hwnd, pid, calls, prepared_key):
 
         owned('设置')
         owned('个性化')
-        select_file('选择图片', '选择用户头像', avatar)
+        select_file('选择图片', '选择头像图片', avatar)
         api.wait_text(hwnd, '裁剪头像')
         capture('avatar-crop')
         owned('保存头像')

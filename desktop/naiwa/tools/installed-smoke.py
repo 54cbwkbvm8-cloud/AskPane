@@ -207,6 +207,46 @@ def pet_chat(owned, out, result, calls):
     assert len(calls) == 1 and rendered(owned(), out / 'quick-answer.png')
 
 
+def study_flow(owned, out, result, calls, pid):
+    from types import SimpleNamespace
+    capture = runpy.run_path(str(Path(__file__).with_name('native-m5.py')))
+    api = SimpleNamespace(smoke=ui, event=lambda *a, **kw: None)
+
+    def press(name):
+        ui.wait_for(lambda: ui.point(name, owned(), clickable=True), 'Missing test control: ' + name)
+        assert ui.point(name, owned(), invoke=True), name
+
+    ui.wait_for(lambda: ui.point('AI 服务就绪', owned(), exists=True), 'No fixture service')
+    press('屏幕截图')
+    press('全屏截图')
+    ui.wait_for(lambda: ui.point('全屏截图', owned(), selected=True), 'Screen not selected')
+    with capture['synthetic_desktop'](ui, owned(), study=True) as (fixture, bounds):
+        assert user.SetWindowPos(owned(), -1, 0, 0, 0, 0, 0x13)
+        capture['safe_cover'](ui, fixture, bounds, {fixture, owned()})
+        press('继续截图')
+        capture['accept_consent'](api, pid, True)
+        ui.wait_for(lambda: ui.point('查看与识别', owned(), exists=True), 'No preview')
+    press('查看与识别')
+    press('本机提取文字')
+    field = '本机识别结果'
+    ui.wait_for(lambda: ui.point(field, owned(), exists=True), 'No local OCR')
+    assert not calls and rendered(owned(), out/'ocr.png')
+    result['ocr_editable'] = True
+    prompt = '数学练习 Math：x = 24, y = 36，求 x + y'
+    ui.point(field, owned(), set_value=prompt)
+    ui.wait_for(lambda: ui.point(field, owned(), value=prompt), 'Edited OCR mismatch')
+    press('填入输入框')
+    ui.wait_for(lambda: ui.point('输入你的问题', owned(), value=prompt), 'Draft did not match')
+    assert not calls
+    press('发送')
+    ui.wait_for(lambda: len(calls) == 1, 'HTTP absent')
+    assert calls[0]['stream'] and calls[0]['messages'][-1] == dict(role='user', content=prompt)
+    ui.wait_for(lambda: ui.point('正式 Provider 已接收网络回复。', owned(), exists=True)
+                and not ui.point('停止生成', owned(), exists=True), 'Missing final response')
+    result['edited_text_only'] = True
+    assert rendered(owned(), out/'study-answer.png')
+
+
 def loopback_chat(owned, out, result, calls):
     """Only for a separate frozen fixture. Never synthesize keystrokes or retry send."""
     def present(name):
@@ -240,7 +280,7 @@ def loopback_chat(owned, out, result, calls):
     assert len(calls) == 2
 
 
-def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loopback=None, onboarding=False, restore_chat=False, quick=False):
+def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loopback=None, onboarding=False, restore_chat=False, quick=False, study=False):
     env = ui.profile_env(profile)
     if loopback:
         env["NAIWA_M2_FIXTURE_ORIGIN"] = loopback[0]
@@ -298,11 +338,18 @@ def run(exe, out, profile, result, settings, roundtrip=False, restart=False, loo
                         persistence_flow(owned, local, out, result, False)
                         assert ui.point("当前对话", owned(), invoke=True)
                         ui.wait_for(lambda: ui.point("输入你的问题", owned(), exists=True), "No editor")
-                    (pet_chat if quick else loopback_chat)(owned, out, result, loopback[1])
+                    if study:
+                        study_flow(owned, out, result, loopback[1], proc.pid)
+                    else:
+                        (pet_chat if quick else loopback_chat)(owned, out, result, loopback[1])
                 if settings:
                     settings_flow(owned, out, result, onboarding)
                 if roundtrip and not loopback:
                     persistence_flow(owned, local, out, result, restart)
+                if study:
+                    ui.tray_exit(proc.pid, before_selection=trace.mark_exit, controls=ui.tray_controls())
+                    proc.wait(timeout=15)
+                    result['tray_exit'] = True
             finally:
                 trace.mark_exit()
                 if proc.poll() is None and (target := ui.find(pid=proc.pid)):

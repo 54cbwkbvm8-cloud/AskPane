@@ -136,7 +136,7 @@ fn sync_native(window: &WebviewWindow, old: Preferences, new: Preferences) -> Re
 #[tauri::command]
 pub fn window_opacity(window: WebviewWindow, percent: u8) -> Result<(), Error> {
     allow_window_mutation(&window.state::<Shutdown>())?;
-    if !(70..=100).contains(&percent) {
+    if !(20..=100).contains(&percent) {
         return Err(Error::BadInput);
     }
     change_preferences(&window, |preferences| preferences.opacity = percent)

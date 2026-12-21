@@ -35,7 +35,7 @@ if __name__ == "__main__":
                 seed(exe.parent, env, profile)
             try:
                 smoke["run"](exe, output, profile, result, False, roundtrip=history, loopback=endpoint,
-                             quick=sys.argv[4:] == ["--pet-chat"])
+                             quick=sys.argv[4:] == ["--pet-chat"], study=sys.argv[4:] == ["--study"])
             finally:
                 if history:
                     assert command(fixture, env, "delete_key")["kind"] == "deleted"

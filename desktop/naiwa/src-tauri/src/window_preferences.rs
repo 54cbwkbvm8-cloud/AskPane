@@ -45,7 +45,7 @@ pub fn load(app: &AppHandle) -> Result<Preferences, Error> {
         return Err(Error::UiConfiguration);
     }
     let policy: Preferences = serde_json::from_slice(&data).map_err(|_| Error::UiConfiguration)?;
-    if policy.version != 1 || !(70..=100).contains(&policy.opacity) {
+    if policy.version != 1 || !(20..=100).contains(&policy.opacity) {
         return Err(Error::UiConfiguration);
     }
     Ok(policy)

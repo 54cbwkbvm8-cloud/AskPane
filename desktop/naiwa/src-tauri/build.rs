@@ -8,6 +8,7 @@ fn main() {
         "chat_history",
         "appearance_preferences",
         "profile_avatar",
+        "chat_personalization",
         "voice",
         "official_browser",
         "attachment_manage",
