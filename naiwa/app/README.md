@@ -1,52 +1,6 @@
-> 这里是旧版 Python 工程。当前 Windows 应用请查看 [AskPane](../../README.md) 和[构建说明](../README.md)。
+# 旧版 Qt 工程与共享 Python 服务
 
-<p align="center">
-  <img src="docs/images/brand/readme-logo.png" alt="奶蛙的荣光" width="112">
-</p>
-
-<h1 align="center">奶蛙的荣光</h1>
-
-<p align="center">
-  Windows 10/11 x64 桌面 AI 搜题与全局助手。
-</p>
-
-<p align="center">
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases"><strong>下载最新版</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#快速使用">快速使用</a>
-  &nbsp;·&nbsp;
-  <a href="#当前功能">当前功能</a>
-  &nbsp;·&nbsp;
-  <a href="docs/BROWSER_MODE.md">官网浏览器模式</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues">反馈问题</a>
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/main.webp" alt="奶蛙的荣光主界面" width="760">
-</p>
-
-「奶蛙的荣光」是一款 Windows 桌面工具。它提供搜题模式和全局助手模式，
-支持全局快捷键、区域截图、整屏识别、本地语音转文字、可调悬浮球、
-个性化背景与名称，以及可选的非官方 DeepSeek 官网浏览器模式。
-
-## 快速使用
-
-1. 从 [Releases](https://github.com/54cbwkbvm8-cloud/AskPane/releases)
-   下载 `奶蛙的荣光_v1.0.0_onedir.zip` 和对应的 `.sha256` 文件。
-2. 解压后保持 `奶蛙的荣光.exe` 与 `_internal` 目录在同一层，不要只复制 exe。
-3. 双击 `奶蛙的荣光.exe`。首次启动后打开设置，填写自己的 DeepSeek API Key。
-4. 使用 `Ctrl+Alt+Q` 显示或隐藏主窗口，使用 `Ctrl+Alt+A` 框选屏幕截图。
-
-在 PowerShell 中校验 ZIP：
-
-```powershell
-Get-FileHash .\奶蛙的荣光_v1.0.0_onedir.zip -Algorithm SHA256
-Get-Content .\奶蛙的荣光_v1.0.0_onedir.zip.sha256
-```
-
-两处哈希必须完全一致。当前版本没有代码签名证书，Windows SmartScreen
-可能显示“未知发布者”。请在确认下载来源和 SHA-256 后再决定是否运行。
+当前应用请查看 [AskPane 首页](../../README.md) 和[Windows 构建说明](../README.md)。本目录保留旧版源代码与共享逻辑，历史安装方式及界面请参考 [v1.0.0](https://github.com/54cbwkbvm8-cloud/AskPane/tree/v1.0.0)。旧版图像与媒体未包含在当前公开源码中。以下是旧版工程的维护记录。
 
 ## 当前功能
 
@@ -60,24 +14,6 @@ Get-Content .\奶蛙的荣光_v1.0.0_onedir.zip.sha256
 | 个性化 | 自定义背景、界面名称、软件显示名称、三个图标位置和桌面快捷方式 |
 | 快捷键 | 录制式改键、冲突校验、恢复默认和事务注册 |
 | 官网浏览器 | 独立内嵌浏览器壳显示 DeepSeek 官网页面；不读取页面，不自动收发 |
-
-## 界面预览
-
-| 全局助手 | 回答气泡 |
-| --- | --- |
-| <img src="docs/images/readme/assistant.webp" alt="全局助手悬浮球状态"> | <img src="docs/images/readme/reply.webp" alt="回答气泡"> |
-
-| 屏幕识别 | 本地语音 |
-| --- | --- |
-| <img src="docs/images/readme/screen-recognition.webp" alt="屏幕识别预览"> | <img src="docs/images/readme/voice.webp" alt="语音补充提示词"> |
-
-<p align="center">
-  <img src="docs/images/readme/input-bar.webp" alt="全局助手输入条" width="720">
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/personalization.webp" alt="个性化设置" width="620">
-</p>
 
 ## 快捷键
 
