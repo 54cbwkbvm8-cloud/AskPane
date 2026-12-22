@@ -28,6 +28,8 @@ pub enum Error {
     CaptureTarget,
     CapturePet,
     CaptureBusy,
+    MemoryFull,
+    MemorySensitive,
 }
 
 impl From<std::io::Error> for Error {

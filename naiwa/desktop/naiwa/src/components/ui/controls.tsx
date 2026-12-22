@@ -1,7 +1,8 @@
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Avatar as RadixAvatar, Checkbox as RadixCheckbox, RadioGroup as RadixRadio, Slot, Switch as RadixSwitch, Toggle as RadixToggle } from 'radix-ui'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, CSSProperties } from 'react'
 import { Icon } from '../icons'
+import { brandAssistantIcon } from '../../design/brand'
 import { cn } from '../../design/classes'
 
 // The shadcn Radix Button pattern shares variants with IconButton and slot-based triggers.
@@ -25,6 +26,13 @@ export function IconButton(props: Omit<ButtonProps, 'size'> & { 'aria-label': st
 }
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
+  if (props.type === 'range') {
+    const min = Number(props.min ?? 0)
+    const span = Number(props.max ?? 100) - min
+    const fill = span > 0 ? Math.min(1, Math.max(0, (Number(props.value) - min) / span)) : 0
+    return <input {...props} className={cn('ui-range', className)}
+      style={{ ...props.style, '--fill': fill * 100 + '%' } as CSSProperties} />
+  }
   return <input className={cn('ui-field', className)} {...props} />
 }
 
@@ -36,10 +44,11 @@ export function Switch({ className, ...props }: ComponentProps<typeof RadixSwitc
   return <RadixSwitch.Root className={cn('ui-switch', className)} {...props}><RadixSwitch.Thumb className="ui-thumb" /></RadixSwitch.Root>
 }
 
-export function Avatar({ user = false, className, src }: { user?: boolean; className?: string; src?: string }) {
+export function Avatar({ user = false, dark, className, src }: { user?: boolean; dark?: boolean; className?: string; src?: string }) {
+  const isDark = dark ?? (typeof document !== 'undefined' ? document.documentElement.dataset.theme === 'dark' : true)
   return <RadixAvatar.Root className={cn('ui-avatar', className)}>
-    {!user && <img src={src?.startsWith("data:image/png;base64,") ? src : "./assistant.png"} alt="" />}
-    {user && (src?.startsWith("data:image/png;base64,") ? <img src={src} alt="" /> : <Icon name="user" />)}
+    {!user && <img src={src?.startsWith('data:image/png;base64,') ? src : brandAssistantIcon(isDark)} alt="" />}
+    {user && (src?.startsWith('data:image/png;base64,') ? <img src={src} alt="" /> : <Icon name="user" />)}
   </RadixAvatar.Root>
 }
 

@@ -5,9 +5,9 @@ import { createHistory, emptyWorkspace, type Session, type Summary, type Workspa
 
 type Active = { controller: AbortController; done: Promise<void> }
 type Outcome = { status: MessageStatus; code?: string }
-const previewModes = { mode: 'quiz' as const, model: '' }
+const previewModes = { mode: 'global_assistant' as const, model: '' }
 
-export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onFault: (error: string) => void) {
+export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onFault?: (error: string) => void) {
   const [backend] = useState(() => createHistory(initial()))
   const [workspace, setWorkspace] = useState<Workspace>(emptyWorkspace)
   const [messages, setMessages] = useState<Message[]>([])
@@ -195,12 +195,12 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
                 ? previous.map(message => message.id === replyId ? { ...message, body } : message) : previous))
             }, controller.signal)
             terminal = { status: result.status === 'timed_out' ? 'failed' : result.status, code: 'code' in result ? result.code : undefined }
-            if (result.status === 'completed') onFault('AI 服务就绪')
+            if (result.status === 'completed') onFault?.('AI 服务就绪')
           } catch (error) {
             terminal = { status: controller.signal.aborted ? 'cancelled' : 'failed' }
             if (!controller.signal.aborted) {
               setNotice(safeMessage(error))
-              if (error === 'exited') onFault('AI 服务已退出 · 下次发送时恢复')
+              if (error === 'exited') onFault?.('AI 服务已退出 · 下次发送时恢复')
             }
           }
         }

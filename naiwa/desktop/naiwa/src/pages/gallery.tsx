@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { brandAppIcon } from '../design/brand'
 import { AttachmentChip, ChatBubble, Composer, ScreenshotPreview, ThinkingIndicator } from '../components/chat'
 import { Icon } from '../components/icons'
 import { Avatar, Badge, Button, Checkbox, IconButton, Input, RadioGroup, SearchInput, Switch, Textarea, Toggle } from '../components/ui/controls'
@@ -9,7 +10,7 @@ import { ErrorState, Progress, Skeleton, StatusIndicator, Toast } from '../compo
 
 const options = [{ value: 'first', label: '示例一' }, { value: 'second', label: '示例二' }]
 
-export default function Gallery() {
+export default function Gallery({ dark = false }: { dark?: boolean }) {
   const [option, setOption] = useState('first')
   const [level, setLevel] = useState(45)
   const [draft, setDraft] = useState('')
@@ -41,7 +42,7 @@ export default function Gallery() {
       <Popover trigger={<Button>打开气泡</Button>}><p className="p-2">气泡内容</p></Popover>
       <ContextMenu trigger={<Button>右键菜单</Button>} items={[{ value: 'notify', label: '显示通知', run: () => setToast(true) }]} />
       <Button onClick={() => setToast(true)}>显示通知</Button><Toast open={toast} onOpenChange={setToast} title="操作已完成" />
-      <Avatar /><Badge>{active ? '已启用' : '已关闭'}</Badge>
+      <Avatar dark={dark} /><Badge>{active ? '已启用' : '已关闭'}</Badge>
     </div>
     <Tabs defaultValue="first" options={options} label="示例分页">
       <TabPanel value="first">第一页内容</TabPanel><TabPanel value="second">第二页内容</TabPanel>
@@ -51,13 +52,13 @@ export default function Gallery() {
       <Divider /><div className="gallery-row"><ErrorState>本地测试提示</ErrorState></div></Card>
     <h2>对话与滚动</h2>
     <ScrollArea>
-      <ChatBubble message={{ id: 1, author: 'assistant', body: '**AskPane** 可以显示 Markdown。' }} />
-      <ChatBubble message={{ id: 2, author: 'user', body: '这是一条本地示例消息。' }} />
-      <ChatBubble message={{ id: 3, author: 'assistant', body: '组件演示中的内容均为合成数据。' }} />
+      <ChatBubble dark={dark} message={{ id: 1, author: 'assistant', body: '**AskPane** 可以显示 Markdown。' }} />
+      <ChatBubble dark={dark} message={{ id: 2, author: 'user', body: '这是一条本地示例消息。' }} />
+      <ChatBubble dark={dark} message={{ id: 3, author: 'assistant', body: '组件演示中的内容均为合成数据。' }} />
     </ScrollArea>
     <Composer draft={draft} busy={false} invalid={false} onDraft={setDraft} onSend={event => { event.preventDefault(); setDraft('') }} onStop={() => undefined}>
       {attachment && <AttachmentChip name="很长的合成附件名称-示例讲义.pdf" error onRemove={() => setAttachment(false)} />}
-      {screenshot && <ScreenshotPreview src="./askpane.png" onRemove={() => setScreenshot(false)} />}
+      {screenshot && <ScreenshotPreview src={brandAppIcon(dark)} onRemove={() => setScreenshot(false)} />}
     </Composer>
   </div>
 }

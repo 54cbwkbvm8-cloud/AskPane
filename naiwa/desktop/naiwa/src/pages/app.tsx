@@ -5,25 +5,34 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
 import { AnimatePresence, motion, MotionConfig, useAnimationControls, useReducedMotion } from 'motion/react'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { AttachmentChip, ChatMessage, Composer, ScreenshotPreview, ScrollToBottom } from '../components/chat'
+import { AttachmentChip, ChatMessage, Composer, ScreenshotPreview, ScrollToBottom, type ComposerMode } from '../components/chat'
 import { Icon } from '../components/icons'
 import { Button, Input, Textarea } from '../components/ui/controls'
 import { Dialog, Select, SegmentedControl } from '../components/ui/surfaces'
 import { AppSidebar, MobileSidebar, WindowTitleBar } from '../components/layout'
-import { ConnectionStatus, EmptyState, ErrorState } from '../components/ui/status'
+import { EmptyState, ErrorState } from '../components/ui/status'
 import { syntheticConversation } from './sample'
-import { performPet, appearancePreferences, configureAi, getAiStatus, getWindowOptions, inputFits, native, safeMessage, updateWindow, type AiStatus, type ShortcutAction } from '../desktop/api'
-import { initialAppearance, resolveTheme, saveAppearance, setDesignTokens, type Appearance } from '../design/theme'
+import {
+  performPet, appearancePreferences, configureAi, getAiStatus, getWindowOptions, inputFits, native, safeMessage,
+  setWindowThemeIcon, updateWindow, type AiStatus, type ShortcutAction, type ThinkingEffort,
+} from '../desktop/api'
+import { restorePet } from '../desktop/edition'
+import { I18nProvider, useI18n } from '../design/i18n'
+import { initialAppearance, parseLanguage, resolveTheme, saveAppearance, setDesignTokens, type Appearance, type LanguagePreference } from '../design/theme'
 import { useChat } from '../state/use-chat'
 import { useCapture } from '../state/use-capture'
 import { useAttachments, describeAttachment, canRetryAttachment } from '../state/use-attachments'
+import {
+  detectExplicitMemory, isSensitiveMemory, manageMemory, MAX_MEMORY_CHARS, normalizeMemoryText,
+  type MemoryAction, type MemoryCategory, type MemorySnapshot,
+} from '../state/memory'
 import { loadProfileAvatar } from '../components/profile-avatar'
 import { Settings } from './settings'
+import { WorkspaceModule, type WorkspaceModulePage } from './workspace-modules'
 
 const nativeWindow = native ? getCurrentWindow() : null
 const galleryEnabled = import.meta.env.DEV || import.meta.env.VITE_M3_PREVIEW === '1'
 const Gallery = galleryEnabled ? lazy(() => import('./gallery')) : null
-const welcomePrompts = ['解释一个概念', '拆解一道题', '帮我梳理思路']
 const compactQuery = '(max-width: 660px)'
 
 function demoConversation() {
@@ -34,15 +43,60 @@ function demoConversation() {
 
 type ResizeDirection = Parameters<ReturnType<typeof getCurrentWindow>['startResizeDragging']>[0]
 const resizeDirections: ResizeDirection[] = ['North', 'East', 'South', 'West', 'NorthEast', 'NorthWest', 'SouthEast', 'SouthWest']
-type Page = 'chat' | 'settings' | 'gallery'
+type Page = 'chat' | 'settings' | 'gallery' | WorkspaceModulePage
 type ChatAction = { kind: 'rename' | 'delete'; id: number; title: string }
   | { kind: 'edit' | 'regenerate' | 'remove'; id: number }
   | { kind: 'clear_history' | 'clear_messages' }
 
 export function App() {
-  const [appearance, setAppearance] = useState<Appearance>(() => ({ schema_version: 1, ...initialAppearance(), emphasis: 'lighter', font_scale: 100 }))
-  const { theme, reduced: lessMotion, emphasis, font_scale: fontScale } = appearance
+  const [appearance, setAppearance] = useState<Appearance>(() => ({
+    schema_version: 1,
+    ...initialAppearance(),
+    emphasis: 'lighter',
+    font_scale: 100,
+  }))
   const appearanceRevision = useRef(0)
+  const appearancePending = useRef(false)
+  const [appearanceNotice, setAppearanceNotice] = useState('')
+
+  useEffect(() => {
+    if (!native) return
+    let present = true
+    const revision = appearanceRevision.current
+    const cached: Appearance = { schema_version: 1, ...initialAppearance(), emphasis: 'lighter', font_scale: 100 }
+    void appearancePreferences().then(async value => {
+      if (!present || revision !== appearanceRevision.current) return
+      const saved = value ?? await appearancePreferences(cached)
+      if (saved && present && revision === appearanceRevision.current) {
+        setAppearance({ ...saved, language: parseLanguage(saved.language) })
+      }
+    }).catch(error => { if (present) setAppearanceNotice(safeMessage(error)) })
+    return () => { present = false }
+  }, [])
+
+  const applyAppearance = useCallback((patch: Partial<Appearance>) => {
+    if (appearancePending.current) return
+    appearanceRevision.current++
+    const value: Appearance = { ...appearance, ...patch }
+    if (!native) { setAppearance(value); return }
+    appearancePending.current = true
+    void appearancePreferences(value).then(saved => {
+      if (saved) setAppearance({ ...saved, language: parseLanguage(saved.language) })
+    }).catch(error => setAppearanceNotice(safeMessage(error))).finally(() => { appearancePending.current = false })
+  }, [appearance])
+
+  return <I18nProvider language={appearance.language ?? 'system'}>
+    <AppShell appearance={appearance} applyAppearance={applyAppearance} initialNotice={appearanceNotice} />
+  </I18nProvider>
+}
+
+function AppShell({ appearance, applyAppearance, initialNotice }: {
+  appearance: Appearance
+  applyAppearance: (patch: Partial<Appearance>) => void
+  initialNotice: string
+}) {
+  const { t } = useI18n()
+  const { theme, reduced: lessMotion, emphasis, font_scale: fontScale, language = 'system' } = appearance
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const systemReduce = useReducedMotion()
   const shellMotion = useAnimationControls()
@@ -59,10 +113,19 @@ export function App() {
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
+  const [memoryToast, setMemoryToast] = useState<{ text: string; action?: boolean } | null>(null)
+  const [memorySnapshot, setMemorySnapshot] = useState<MemorySnapshot>({ schema_version: 1, enabled: true, items: [] })
+  const [memoryDraft, setMemoryDraft] = useState<{ content: string; category: MemoryCategory } | null>(null)
+  const [memorySaving, setMemorySaving] = useState(false)
   const statusRevision = useRef<symbol | null>(null)
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
-  const [serviceLabel, setServiceLabel] = useState('正在检查 AI 服务…')
-  const chat = useChat(demoConversation, aiStatus, setServiceLabel)
+  const [composerMode, setComposerMode] = useState<ComposerMode>('chat')
+  const [localModel, setLocalModel] = useState('deepseek-flash')
+  const [previewModel, setPreviewModel] = useState<string | null>(null)
+  const [modelPending, setModelPending] = useState(false)
+  const [localThinking, setLocalThinking] = useState<ThinkingEffort>('off')
+  const [thinkingPending, setThinkingPending] = useState(false)
+  const chat = useChat(demoConversation, aiStatus)
   const attachments = useAttachments(setNotice)
   const capture = useCapture(setNotice)
   const [captureDisplay, setCaptureDisplay] = useState<string | null>(null)
@@ -82,6 +145,9 @@ export function App() {
   const editMessage = useCallback((id: number) => { setActionText(null); setChatAction({ kind: 'edit', id }) }, [])
   const regenerate = useCallback((id: number) => setChatAction({ kind: 'regenerate', id }), [])
   const removeMessage = useCallback((id: number) => setChatAction({ kind: 'remove', id }), [])
+  const openSaveMemory = useCallback((body: string) => {
+    setMemoryDraft({ content: normalizeMemoryText(body).slice(0, MAX_MEMORY_CHARS), category: 'other' })
+  }, [])
   const list = useRef<HTMLDivElement>(null)
   const followBottom = useRef(true)
   const sidebarToggle = useRef<HTMLButtonElement>(null)
@@ -89,6 +155,22 @@ export function App() {
   const reduced = lessMotion || Boolean(systemReduce)
   const mode = resolveTheme(theme, systemDark)
   const invalid = !inputFits(draft)
+
+  const effectiveNotice = notice || initialNotice
+
+  useEffect(() => {
+    let active = true
+    void manageMemory({ kind: 'read' }).then(snap => {
+      if (active) setMemorySnapshot(snap)
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [])
+
+  const handleMemoryAction = useCallback(async (action: MemoryAction) => {
+    const next = await manageMemory(action)
+    setMemorySnapshot(next)
+    return next
+  }, [])
 
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)')
@@ -102,28 +184,7 @@ export function App() {
     document.documentElement.dataset.emphasis = emphasis
     document.documentElement.style.setProperty('--ui-scale', String(fontScale / 100))
   }, [mode, reduced, emphasis, fontScale])
-  useEffect(() => {
-    if (!native) return
-    let present = true
-    const revision = appearanceRevision.current
-    const cached: Appearance = { schema_version: 1, ...initialAppearance(), emphasis: 'lighter', font_scale: 100 }
-    void appearancePreferences().then(async value => {
-      if (!present || revision !== appearanceRevision.current) return
-      const saved = value ?? await appearancePreferences(cached)
-      if (saved && present && revision === appearanceRevision.current) setAppearance(saved)
-    }).catch(error => { if (present) setNotice(safeMessage(error)) })
-    return () => { present = false }
-  }, [])
-  const appearancePending = useRef(false)
-  function applyAppearance(patch: Partial<Appearance>) {
-    if (appearancePending.current) return
-    appearanceRevision.current++
-    const value = { ...appearance, ...patch }
-    if (!native) { setAppearance(value); return }
-    appearancePending.current = true
-    void appearancePreferences(value).then(saved => { if (saved) setAppearance(saved) })
-      .catch(error => setNotice(safeMessage(error))).finally(() => { appearancePending.current = false })
-  }
+
   const [personal, setPersonal] = useState<Personal | null>(null)
   useEffect(() => {
     if (!native) return
@@ -137,7 +198,6 @@ export function App() {
   useEffect(() => {
     if (!native) return
     let live = true
-    // The two reads share the native file picker lock.
     async function restoreAvatars() {
       for (const assistant of [false, true]) {
         if (!live) return
@@ -152,7 +212,7 @@ export function App() {
     void restoreAvatars()
     return () => { live = false }
   }, [])
-  useEffect(() => { saveAppearance(globalThis.localStorage, theme, lessMotion) }, [theme, lessMotion])
+  useEffect(() => { saveAppearance(globalThis.localStorage, theme, lessMotion, language) }, [theme, lessMotion, language])
   useEffect(() => {
     const media = matchMedia(compactQuery)
     const sync = () => { setNarrow(media.matches); setDrawer(false) }
@@ -213,11 +273,12 @@ export function App() {
     void getAiStatus().then(status => {
       if (revision !== statusRevision.current) return
       setAiStatus(status)
-      setServiceLabel((status.compatible_origin ? new URL(status.compatible_origin).hostname : 'AI 服务就绪') + (status.credential === 'missing' ? ' · 待配置 API Key' : ''))
-    }).catch(error => {
+      setLocalModel(status.model)
+      if (status.thinking_effort) setLocalThinking(status.thinking_effort)
+      setPreviewModel(current => current === status.model ? null : current)
+    }).catch(() => {
       if (revision !== statusRevision.current) return
       setAiStatus(null)
-      setServiceLabel(safeMessage(error))
     })
   }, [])
   useEffect(() => {
@@ -225,6 +286,13 @@ export function App() {
     refreshService()
     return () => { statusRevision.current = null }
   }, [refreshService])
+
+  const restoreCompanion = useEffectEvent(() => {
+    if (native && restorePet()) {
+      void performPet('start', mode === 'dark').catch(() => setNotice('桌宠启动失败，可在设置中重试。'))
+    }
+  })
+  useEffect(() => { restoreCompanion() }, [])
 
   const petEvent = useEffectEvent((action: string) => {
     if (action === 'stop') { chat.stop(); return }
@@ -249,8 +317,92 @@ export function App() {
     }
   })
   useEffect(() => {
-    if (native) void performPet('theme', mode === 'dark').catch(() => undefined)
+    if (!native) return
+    void performPet('theme', mode === 'dark').catch(() => undefined)
+    void setWindowThemeIcon(mode === 'dark').catch(() => undefined)
   }, [mode])
+
+  const selectComposerModel = useCallback((nextModel: string, isPreview: boolean) => {
+    if (busy || modelPending) return
+    setNotice('')
+    if (isPreview) {
+      setPreviewModel(nextModel)
+      return
+    }
+    setPreviewModel(null)
+    setLocalModel(nextModel)
+    if (!native || !aiStatus || aiStatus.compatible_origin || nextModel === aiStatus.model) return
+    const previousModel = aiStatus.model
+    setModelPending(true)
+    void (async () => {
+      try {
+        const current = await configureAi({ kind: 'get' })
+        if (!current || current.compatible_origin || current.source === 'legacy_invalid') return
+        if (current.model !== nextModel) {
+          const { schema_version, timeout_seconds, system_prompt, persona, thinking, thinking_effort } = current
+          const effort: ThinkingEffort = thinking_effort ?? (thinking ? 'medium' : 'off')
+          const keepThinking = effort !== 'off' && ['deepseek-flash', 'deepseek-v4-pro'].includes(nextModel)
+          await configureAi({
+            kind: 'update',
+            settings: {
+              schema_version, model: nextModel, mode: 'global_assistant', timeout_seconds, system_prompt,
+              ...(persona ? { persona } : {}),
+              ...(keepThinking ? { thinking: true, thinking_effort: effort } : {}),
+            },
+          })
+        }
+        setAiStatus(previous => previous && { ...previous, model: nextModel })
+        refreshService()
+      } catch (error) {
+        setLocalModel(previousModel)
+        setNotice(safeMessage(error))
+      } finally {
+        setModelPending(false)
+      }
+    })()
+  }, [busy, modelPending, aiStatus, refreshService])
+
+  const changeThinkingEffort = useCallback((nextEffort: ThinkingEffort) => {
+    if (busy || thinkingPending) return
+    const previousEffort = aiStatus?.thinking_effort ?? localThinking
+    setLocalThinking(nextEffort)
+    setNotice('')
+    if (!native) return
+    if (aiStatus && (aiStatus.compatible_origin || !['deepseek-flash', 'deepseek-v4-pro'].includes(aiStatus.model))) {
+      setLocalThinking('off')
+      return
+    }
+    setThinkingPending(true)
+    void (async () => {
+      try {
+        const current = await configureAi({ kind: 'get' })
+        if (!current || current.compatible_origin || current.source === 'legacy_invalid') {
+          setLocalThinking('off')
+          return
+        }
+        if (!['deepseek-flash', 'deepseek-v4-pro'].includes(current.model)) {
+          setLocalThinking('off')
+          return
+        }
+        const { schema_version, model, timeout_seconds, system_prompt, persona } = current
+        await configureAi({
+          kind: 'update',
+          settings: {
+            schema_version, model, mode: 'global_assistant', timeout_seconds, system_prompt,
+            ...(persona ? { persona } : {}),
+            ...(nextEffort !== 'off' ? { thinking: true, thinking_effort: nextEffort } : {}),
+          },
+        })
+        setAiStatus(previous => previous && { ...previous, thinking_effort: nextEffort })
+        refreshService()
+      } catch (error) {
+        setLocalThinking(previousEffort)
+        setNotice(safeMessage(error))
+      } finally {
+        setThinkingPending(false)
+      }
+    })()
+  }, [busy, thinkingPending, aiStatus, localThinking, refreshService])
 
   const selectMode = useEffectEvent(async (action: ShortcutAction | 'settings') => {
     if (action === 'settings') { setSettingsStart('appearance'); navigate('settings'); return }
@@ -260,19 +412,10 @@ export function App() {
       void capture.open(action)
       return
     }
-    if (action !== 'quiz' && action !== 'assistant') return
-    navigate('chat')
-    const mode = action === 'quiz' ? 'quiz' : 'global_assistant'
-    try {
-      const current = await configureAi({ kind: 'get' })
-      if (!current) throw 'ai_configuration'
-      if (current.mode !== mode) {
-        const { schema_version, model, timeout_seconds, system_prompt, persona, compatible_origin, thinking } = current
-        await configureAi({ kind: 'update', settings: { schema_version, model, mode, timeout_seconds, system_prompt, persona, compatible_origin, thinking } })
-      }
-      refreshService()
-    } catch (error) {
-      setNotice(safeMessage(error))
+    if (action === 'quiz' || action === 'assistant') {
+      navigate('chat')
+      setComposerMode('chat')
+      requestAnimationFrame(() => editor.current?.focus())
     }
   })
   useEffect(() => {
@@ -318,8 +461,45 @@ export function App() {
     requestAnimationFrame(() => editor.current?.focus())
   }
 
+  async function processExplicitMemory(rawDraft: string) {
+    const command = detectExplicitMemory(rawDraft)
+    if (!command) return
+    if (command.kind === 'remember') {
+      if (isSensitiveMemory(command.content)) {
+        setMemoryToast({ text: t('chat.memorySensitiveBlocked') })
+        return
+      }
+      try {
+        await handleMemoryAction({ kind: 'add', content: command.content, category: 'preference' })
+        setMemoryToast({ text: t('chat.memoryUpdated'), action: true })
+      } catch (error) {
+        if (error === 'memory_sensitive') setMemoryToast({ text: t('chat.memorySensitiveBlocked') })
+        else if (error === 'memory_full') setMemoryToast({ text: t('chat.memoryFullNotice'), action: true })
+      }
+    } else {
+      try {
+        await handleMemoryAction({ kind: 'forget_query', query: command.query })
+        setMemoryToast({ text: t('chat.memoryForgotten'), action: true })
+      } catch { /* ignore empty forget */ }
+    }
+  }
+
   function submit(ids?: number[], imageGrant?: string) {
-    if (!chat.send(draft.trim() || (imageGrant ? '请分析这张图片。' : ids?.length ? '请分析这些附件。' : ''), undefined, ids, imageGrant)) return false
+    const cleanDraft = draft.trim()
+    const payloadText = cleanDraft || (imageGrant ? '请分析这张图片。' : ids?.length ? '请分析这些附件。' : '')
+    if (!payloadText) return false
+    const hasExplicitMemory = !ids?.length && !imageGrant && Boolean(detectExplicitMemory(cleanDraft))
+    if (hasExplicitMemory) {
+      setDraft('')
+      setNotice('')
+      followBottom.current = true
+      setAwayFromBottom(false)
+      void processExplicitMemory(cleanDraft).finally(() => {
+        chat.send(payloadText, undefined, ids, imageGrant)
+      })
+      return true
+    }
+    if (!chat.send(payloadText, undefined, ids, imageGrant)) return false
     setDraft('')
     setNotice('')
     followBottom.current = true
@@ -385,6 +565,26 @@ export function App() {
     setActionText(null)
   }
 
+  async function saveDraftMemory() {
+    if (!memoryDraft || memorySaving) return
+    const clean = normalizeMemoryText(memoryDraft.content)
+    if (!clean || Array.from(clean).length > MAX_MEMORY_CHARS) return
+    if (isSensitiveMemory(clean)) {
+      setNotice(safeMessage('memory_sensitive'))
+      return
+    }
+    setMemorySaving(true)
+    try {
+      await handleMemoryAction({ kind: 'add', content: clean, category: memoryDraft.category })
+      setMemoryDraft(null)
+      setMemoryToast({ text: t('chat.memoryUpdated'), action: true })
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setMemorySaving(false)
+    }
+  }
+
   function runWindowAction(action: () => Promise<void>) {
     setNotice('')
     void action().catch(error => setNotice(safeMessage(error)))
@@ -417,27 +617,46 @@ export function App() {
   const displaySelection = capture.entry && (captureDisplay ??
     String(Math.max(0, capture.entry.displays.findIndex(display => display.preferred))))
   const topic = chat.activeSession?.title === '新对话' || !chat.activeSession?.title
-    ? '当前对话' : chat.activeSession.title
-  const modeLabel = aiStatus?.mode === 'quiz' ? '搜题模式' : '助手模式'
+    ? t('title.currentChat') : chat.activeSession.title
+  const activeModeLabel = composerMode === 'local_computer'
+    ? `${t('mode.localComputer')} · ${t('mode.previewBadge')}`
+    : composerMode === 'cloud_computer'
+      ? `${t('mode.cloudComputer')} · ${t('mode.previewBadge')}`
+      : t('mode.chat')
+  const activeModel = aiStatus?.model ?? localModel
+  const displayedModel = previewModel ?? (native ? (aiStatus?.model ?? t('model.selectFallback')) : localModel)
+  const thinkingSupported = !native || (!aiStatus?.compatible_origin && ['deepseek-flash', 'deepseek-v4-pro'].includes(activeModel))
+  const effectiveThinking: ThinkingEffort = thinkingSupported ? (aiStatus?.thinking_effort ?? localThinking) : 'off'
+  const dark = mode === 'dark'
   const window = nativeWindow
   const activeId = chat.activeSession?.id
-  const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={modeLabel} query={chat.query} onQuery={chat.setQuery}
+  const welcomePrompts = [t('welcome.prompt1'), t('welcome.prompt2'), t('welcome.prompt3')]
+  const isModulePage = page === 'projects' || page === 'plugins' || page === 'schedules' || page === 'extensions'
+
+  const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} query={chat.query} onQuery={chat.setQuery}
     activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating} onChat={() => navigate('chat')}
+    onModule={module => navigate(module)}
     onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => { setSettingsStart('appearance'); navigate('settings') }} onGallery={() => navigate('gallery')}
     onRename={item => { setActionText(null); setChatAction({ kind: 'rename', id: item.id, title: item.title }) }}
     onRemove={item => setChatAction({ kind: 'delete', id: item.id, title: item.title })}
     onClear={() => setChatAction({ kind: 'clear_history' })} />
+
   const actionTitle = chatAction && {
-    rename: '重命名会话', delete: '删除会话', clear_history: '清空所有会话', clear_messages: '清空当前会话',
-    remove: '删除此轮消息', edit: '编辑消息', regenerate: '重新生成回答',
+    rename: t('dialog.renameTitle'), delete: t('dialog.deleteTitle'), clear_history: t('dialog.clearHistoryTitle'),
+    clear_messages: t('dialog.clearMessagesTitle'), remove: t('dialog.removeTitle'), edit: t('dialog.editTitle'),
+    regenerate: t('dialog.regenerateTitle'),
   }[chatAction.kind]
   const attachmentDetail = attachments.detail
+  const memoryDraftLen = memoryDraft ? Array.from(normalizeMemoryText(memoryDraft.content)).length : 0
 
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
     <motion.div initial={window && !reduced ? { opacity: 0, scale: 0.98 } : false} animate={shellMotion} className="shell" data-native={window ? 'yes' : undefined}>
       {window && resizeDirections.map(direction => <div aria-hidden="true" key={direction} className={`resize resize-${direction.toLowerCase()}`}
         onPointerDown={event => { if (event.button === 0) runWindowAction(() => window.startResizeDragging(direction)) }} />)}
-      <WindowTitleBar title={personal?.style.title} sidebar={narrow ? drawer : sidebar} onSidebar={() => narrow ? setDrawer(value => !value) : setSidebar(value => !value)}
+      <WindowTitleBar title={personal?.style.title} dark={dark}
+        conversationTitle={page === 'chat' ? topic : undefined}
+        onClearConversation={page === 'chat' && messages.length > 0 ? () => setChatAction({ kind: 'clear_messages' }) : undefined}
+        sidebar={narrow ? drawer : sidebar} onSidebar={() => narrow ? setDrawer(value => !value) : setSidebar(value => !value)}
         toggleRef={sidebarToggle} actions={window ? {
           maximize: () => runWindowAction(() => window.toggleMaximize()), minimize: () => runWindowAction(() => window.minimize()),
           close: () => runWindowAction(closeWindow),
@@ -458,12 +677,9 @@ export function App() {
             <motion.section key={page} className={page === 'chat' ? 'pane chat-pane' : 'pane page-pane'}
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.14 }}>
               {page === 'chat' && <>
-                <header className="chat-header"><div className="chat-header-inner">
-                  <h1>{topic}</h1>{messages.length > 0 && <Button variant="ghost" onClick={() => setChatAction({ kind: 'clear_messages' })}>清空当前会话</Button>}<ConnectionStatus state={busy ? 'busy' : 'idle'}>{native ? serviceLabel : '浏览器验证 · 合成答案'}</ConnectionStatus>
-                </div></header>
                 <div className="chat-body">
                   <Wallpaper saved={personal} />
-                  <div className="conversation" ref={list} aria-label="对话内容" role="region" tabIndex={0}
+                  <div className="conversation" ref={list} aria-label={t('chat.regionLabel')} role="region" tabIndex={0}
                     onScroll={event => {
                       const node = event.currentTarget
                       const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 56
@@ -471,23 +687,24 @@ export function App() {
                       setAwayFromBottom(!atEnd)
                     }}>
                     <div className="column message-list" data-empty={!messages.length}>
-                      {messages.length > 0 ? messages.map(message => <ChatMessage assistantAvatar={assistantAvatar} key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
-                          onEdit={busy ? undefined : editMessage} onRegenerate={busy ? undefined : regenerate} onRemove={busy ? undefined : removeMessage} />)
+                      {messages.length > 0 ? messages.map(message => <ChatMessage assistantAvatar={assistantAvatar} dark={dark} key={message.id} message={message} streaming={message.id === chat.activeReply} userAvatar={userAvatar}
+                          onEdit={busy ? undefined : editMessage} onRegenerate={busy ? undefined : regenerate} onRemove={busy ? undefined : removeMessage}
+                          onSaveMemory={busy ? undefined : openSaveMemory} />)
                         : native && aiStatus?.credential === 'missing'
-                          ? <EmptyState title="欢迎使用 AskPane">
+                          ? <EmptyState title={t('welcome.title')}>
                             <div className="welcome-setup">
-                              <p>配置 API Key 后即可在线提问。发送问题或测试连接可能产生费用。</p>
+                              <p>{t('welcome.setupDesc')}</p>
                               <Button variant="primary" onClick={() => { setSettingsStart('models'); navigate('settings') }}>
-                                配置 AI 服务<Icon name="chevron" />
+                                {t('welcome.setupAction')}<Icon name="chevron" />
                               </Button>
                               <div className="welcome-prompts">
-                                <Button disabled={capture.pending} onClick={() => { setCaptureDisplay(null); void capture.open('region') }}><Icon name="capture" />截图提取文字</Button>
-                                <Button onClick={() => { setSettingsStart('voice'); navigate('settings') }}><Icon name="mic" />配置离线语音</Button>
+                                <Button disabled={capture.pending} onClick={() => { setCaptureDisplay(null); void capture.open('region') }}><Icon name="capture" />{t('welcome.ocrAction')}</Button>
+                                <Button onClick={() => { setSettingsStart('voice'); navigate('settings') }}><Icon name="mic" />{t('welcome.voiceAction')}</Button>
                               </div>
-                              <small>本机文字识别和离线转写无需 API Key。</small>
+                              <small>{t('welcome.localNote')}</small>
                             </div>
                           </EmptyState>
-                          : <EmptyState title="今天想聊什么？"><div className="welcome-prompts">
+                          : <EmptyState title={t('welcome.title')}><p className="welcome-tagline">{t('welcome.tagline')}</p><div className="welcome-prompts">
                           {welcomePrompts.map(prompt => <Button key={prompt} onClick={() => { setDraft(prompt); editor.current?.focus() }}>{prompt}<Icon name="chevron" /></Button>)}
                         </div></EmptyState>}
                     </div>
@@ -495,9 +712,27 @@ export function App() {
                   {awayFromBottom && <ScrollToBottom onClick={scrollToLatest} />}
                 </div>
                 <div className="composer-region">
-                  {(notice || chat.notice || invalid) && <div className="column"><ErrorState>{notice || chat.notice || '问题超过 2,000 字节，请缩短后发送。'}</ErrorState></div>}
+                  {composerMode !== 'chat' && <div className="column"><div className="chat-banner" role="status">
+                    <Icon name={composerMode === 'local_computer' ? 'laptop' : 'cloud'} />
+                    <span>{t('chat.previewModeBanner', { mode: composerMode === 'local_computer' ? t('mode.localComputer') : t('mode.cloudComputer') })}</span>
+                  </div></div>}
+                  {memoryToast && <div className="column"><div className="chat-banner memory-banner" role="status">
+                    <Icon name="memory" />
+                    <span>{memoryToast.text}</span>
+                    {memoryToast.action && <Button type="button" variant="ghost" className="chat-banner-btn" onClick={() => {
+                      setMemoryToast(null)
+                      setSettingsStart('memory')
+                      navigate('settings')
+                    }}>{t('chat.memoryManage')}</Button>}
+                    <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setMemoryToast(null)}><Icon name="close" /></Button>
+                  </div></div>}
+                  {(effectiveNotice || chat.notice || invalid) && <div className="column"><ErrorState>{effectiveNotice || chat.notice || '问题超过 2,000 字节，请缩短后发送。'}</ErrorState></div>}
                   <Composer draft={draft} busy={busy} stopping={chat.stopping} invalid={invalid || chat.loading || chat.mutating || attachments.parsing} onDraft={setDraft} onSend={send} onStop={chat.stop} editor={editor}
-                    model={aiStatus ? `${modeLabel} · ${aiStatus.model}` : modeLabel}
+                    composerMode={composerMode} onComposerModeChange={setComposerMode}
+                    selectedModel={displayedModel} activeModel={activeModel} compatibleOrigin={aiStatus?.compatible_origin}
+                    modelPending={modelPending} previewModelActive={Boolean(previewModel)} onModelSelect={selectComposerModel}
+                    onManageModels={() => { setSettingsStart('models'); navigate('settings') }}
+                    thinkingEffort={effectiveThinking} thinkingPending={thinkingPending} thinkingSupported={thinkingSupported} onThinkingChange={changeThinkingEffort}
                     onCapture={native ? () => { setCaptureDisplay(null); void capture.open('region') } : undefined}
                     onVoice={native ? () => setVoiceOpen(true) : undefined}
                     onAttachments={native ? () => { void attachments.choose() } : undefined}
@@ -516,9 +751,15 @@ export function App() {
                   </Composer>
                 </div>
               </>}
-              {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={settingsStart} startCategory={settingsStart} theme={theme} setTheme={choice => applyAppearance({ theme: choice })} reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={mode === 'dark'} aiStatus={aiStatus}
+              {isModulePage && <WorkspaceModule page={page} />}
+              {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={settingsStart} startCategory={settingsStart}
+                theme={theme} setTheme={choice => applyAppearance({ theme: choice })}
+                language={language} setLanguage={choice => applyAppearance({ language: choice as LanguagePreference })}
+                reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={dark} aiStatus={aiStatus}
                 emphasis={emphasis} setEmphasis={choice => applyAppearance({ emphasis: choice })} fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
                 userAvatar={userAvatar} onAvatarChange={setUserAvatar} assistantAvatar={assistantAvatar} onAssistantChange={setAssistantAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
+                memorySnapshot={memorySnapshot} onMemoryAction={handleMemoryAction}
+                thinkingEffort={effectiveThinking} onThinkingEffortSync={effort => { setLocalThinking(effort); if (native) refreshService() }}
                 onHistory={async (enabled, restoreLast) => {
                   const changed = await chat.setPreferences(enabled, restoreLast)
                   if (changed && enabled !== chat.historyEnabled) discardDraft()
@@ -531,17 +772,17 @@ export function App() {
                 }}
                 onKeySaved={credential => {
                   setAiStatus(previous => previous && { ...previous, credential })
-                  setServiceLabel(credential === 'missing' ? 'AI 服务就绪 · 待配置 API Key' : '正在检查 AI 服务…')
                   refreshService()
                 }} />}
-              {page === 'gallery' && Gallery && <Suspense fallback={<p className="muted">正在打开基础组件…</p>}><div className="gallery"><Gallery /></div></Suspense>}
+              {page === 'gallery' && Gallery && <Suspense fallback={<div className="gallery" />}><Gallery dark={dark} /></Suspense>}
             </motion.section>
           </AnimatePresence>
         </main>
       </div>
-      {quick !== null && <Dialog open title="桌宠快捷对话" description="使用当前会话上下文和模型。回答会出现在桌面气泡及主窗口，请注意周围环境。"
+      {quick !== null && <Dialog open title="快捷提问" description="发送后会在桌宠气泡和主窗口中同步显示回答。"
         onOpenChange={open => { if (!open) setQuick(null) }}
-        actions={<><Button onClick={() => setQuick(null)}>取消</Button><Button variant="primary" disabled={busy || !quick.trim() || !inputFits(quick) || chat.loading || chat.mutating}
+        actions={<><Button onClick={() => setQuick(null)}>{t('common.cancel')}</Button><Button variant="primary"
+          disabled={!quick.trim() || !inputFits(quick) || busy || chat.loading || chat.mutating}
           onClick={() => { if (chat.send(quick.trim(), undefined, undefined, undefined, mode === 'dark')) setQuick(null) }}>发送并显示气泡</Button></>}>
         <Textarea autoFocus aria-label="快捷提问" value={quick} rows={3} onChange={event => setQuick(event.target.value)} />
       </Dialog>}
@@ -552,7 +793,7 @@ export function App() {
       }} />}
       {capture.entry && displaySelection !== null && <Dialog open title="屏幕截图" onOpenChange={open => { if (!open) capture.close() }}
         description="截图只保存在内存中，用于本地预览。请在确认前检查所选屏幕。"
-        actions={<><Button onClick={capture.close} disabled={capture.pending}>取消</Button>
+        actions={<><Button onClick={capture.close} disabled={capture.pending}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={capture.pending} onClick={() => {
             if (capture.entry) void capture.start(capture.entry.mode, capture.entry.displays[Number(displaySelection)])
           }}>继续截图</Button></>}>
@@ -596,7 +837,7 @@ export function App() {
       {attachmentDetail && <Dialog open title="附件详情" description={attachmentDetail.name}
         onOpenChange={open => { if (!open) attachments.setDetailId(null) }}
         actions={canRetryAttachment(attachmentDetail) ? <>
-          <Button onClick={() => attachments.setDetailId(null)}>关闭</Button>
+          <Button onClick={() => attachments.setDetailId(null)}>{t('common.close')}</Button>
           <Button variant="primary" onClick={() => void attachments.retry(attachmentDetail.id)}>重试解析</Button>
         </> : undefined}>
         <p>{describeAttachment(attachmentDetail)} · {attachmentDetail.size_bytes?.toLocaleString() ?? '—'} 字节</p>
@@ -605,9 +846,9 @@ export function App() {
         {attachmentDetail.preview && <pre className="attachment-excerpt">{attachmentDetail.preview}</pre>}
       </Dialog>}
       {attachments.confirmation && <Dialog open title="确认发送附件内容"
-        description={`将提取内容发送至 ${aiStatus?.compatible_origin ?? "DeepSeek"}。普通附件中的图片仅发送元数据。如需识别，请改用截图菜单的本地图片入口。预览为开头片段，费用是估算。`}
+        description={`将提取内容发送至 ${aiStatus?.compatible_origin ?? 'DeepSeek'}。普通附件中的图片仅发送元数据。如需识别，请改用截图菜单的本地图片入口。预览为开头片段，费用是估算。`}
         onOpenChange={open => attachments.setConfirmation(open)}
-        actions={<><Button onClick={() => attachments.setConfirmation(false)}>取消</Button>
+        actions={<><Button onClick={() => attachments.setConfirmation(false)}>{t('common.cancel')}</Button>
           <Button variant="primary" onClick={() => { void attachments.approve(ids => submit(ids)) }}>确认发送</Button></>}>
         <ul className="attachment-confirm-list">{attachments.items.map(item => <li key={item.id}>
           <strong>{item.name}</strong> {describeAttachment(item)}
@@ -616,19 +857,45 @@ export function App() {
         </li>)}</ul>
         <p>每条消息总附件预算为 48,000 tokens。原文件保持只读，解析内容不写入历史。</p>
       </Dialog>}
+      {memoryDraft && <Dialog open title={t('dialog.saveMemoryTitle')} description={t('dialog.saveMemoryDesc')}
+        onOpenChange={open => { if (!open) setMemoryDraft(null) }}
+        actions={<>
+          <Button onClick={() => setMemoryDraft(null)}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={memorySaving || memoryDraftLen === 0 || memoryDraftLen > MAX_MEMORY_CHARS}
+            onClick={() => void saveDraftMemory()}>{t('dialog.saveMemoryConfirm')}</Button>
+        </>}>
+        <div className="memory-editor-form">
+          <label className="memory-field">
+            <span>{t('memory.contentLabel')}</span>
+            <Textarea aria-label={t('memory.contentLabel')} rows={3} maxLength={MAX_MEMORY_CHARS} value={memoryDraft.content}
+              onChange={event => setMemoryDraft(current => current && { ...current, content: event.target.value })} />
+            <small className="muted">{t('memory.charCount', { count: memoryDraftLen })}</small>
+          </label>
+          <label className="memory-field">
+            <span>{t('memory.categoryLabel')}</span>
+            <select className="ui-field" aria-label={t('memory.categoryLabel')} value={memoryDraft.category}
+              onChange={event => setMemoryDraft(current => current && { ...current, category: event.target.value as MemoryCategory })}>
+              <option value="preference">{t('memory.cat.preference')}</option>
+              <option value="background">{t('memory.cat.background')}</option>
+              <option value="project">{t('memory.cat.project')}</option>
+              <option value="other">{t('memory.cat.other')}</option>
+            </select>
+          </label>
+        </div>
+      </Dialog>}
       {chatAction && actionTitle && <Dialog open title={actionTitle}
         onOpenChange={visible => { if (!visible) { setChatAction(null); setActionText(null) } }}
-        description={chatAction.kind === 'rename' ? '输入这个会话的新标题。' : chatAction.kind === 'delete' ? '此会话及其消息将被删除。'
-          : chatAction.kind === 'clear_history' ? '所有会话与消息将从当前历史中删除。'
-          : chatAction.kind === 'clear_messages' ? '会话会保留，该会话的所有消息将被删除。'
-          : '此轮及其后的消息将被替换或删除，后续请求只使用此前的完整对话。'}
-        actions={<><Button onClick={() => { setChatAction(null); setActionText(null) }}>取消</Button>
+        description={chatAction.kind === 'rename' ? t('dialog.renameDesc') : chatAction.kind === 'delete' ? t('dialog.deleteDesc')
+          : chatAction.kind === 'clear_history' ? t('dialog.clearHistoryDesc')
+          : chatAction.kind === 'clear_messages' ? t('dialog.clearMessagesDesc')
+          : t('dialog.turnDesc')}
+        actions={<><Button onClick={() => { setChatAction(null); setActionText(null) }}>{t('common.cancel')}</Button>
           <Button variant="primary" onClick={() => { void confirmChatAction() }}
             disabled={chat.mutating || ((chatAction.kind === 'edit' || chatAction.kind === 'rename') && (!actionValue.trim() || !inputFits(actionValue)))}>
-            {chatAction.kind === 'edit' ? '发送修改' : chatAction.kind === 'rename' ? '保存标题' : '确认'}
+            {chatAction.kind === 'edit' ? t('dialog.sendEdit') : chatAction.kind === 'rename' ? t('dialog.saveTitle') : t('common.confirm')}
           </Button></>}>
-        {chatAction.kind === 'rename' && <Input aria-label="会话标题" maxLength={64} value={actionValue} onChange={event => setActionText(event.target.value)} />}
-        {chatAction.kind === 'edit' && <Textarea aria-label="修改问题" maxLength={2000} value={actionValue} onChange={event => setActionText(event.target.value)} />}
+        {chatAction.kind === 'rename' && <Input aria-label={t('dialog.renameTitle')} maxLength={64} value={actionValue} onChange={event => setActionText(event.target.value)} />}
+        {chatAction.kind === 'edit' && <Textarea aria-label={t('dialog.editTitle')} maxLength={2000} value={actionValue} onChange={event => setActionText(event.target.value)} />}
       </Dialog>}
     </motion.div>
   </MotionConfig>

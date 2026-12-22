@@ -78,9 +78,11 @@ export function ScrollArea({ children }: { children: ReactNode }) {
   </RadixScroll.Root>
 }
 
-export function SegmentedControl({ options, label, value, onValueChange }: { options: Option[]; label: string; value: string; onValueChange: (value: string) => void }) {
+export function SegmentedControl({ options, label, value, onValueChange, disabled }: {
+  options: Option[]; label: string; value: string; onValueChange: (value: string) => void; disabled?: boolean
+}) {
   const index = options.findIndex(option => option.value === value)
-  return <RadixRadio.Root aria-label={label} className="ui-segment" value={value} onValueChange={onValueChange}
+  return <RadixRadio.Root aria-label={label} className="ui-segment" value={value} onValueChange={onValueChange} disabled={disabled}
     style={{ '--index': index, '--segments': options.length } as React.CSSProperties}>
     <span aria-hidden="true" className="ui-segment-highlight" />
     {options.map(option => <RadixRadio.Item key={option.value} value={option.value}>{option.label}</RadixRadio.Item>)}

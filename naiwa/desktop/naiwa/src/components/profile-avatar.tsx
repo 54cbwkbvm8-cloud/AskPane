@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { Dialog } from 'radix-ui'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { native, safeMessage } from '../desktop/api'
-import { Avatar, Button } from './ui/controls'
+import { Avatar, Button, Input } from './ui/controls'
 import './profile-avatar.css'
 
 type Crop = { x: number; y: number; edge: number }
@@ -44,7 +44,7 @@ function validDraft(reply: Reply): reply is Draft {
     && reply.width * reply.height <= 24_000_000 && isPng(reply.preview)
 }
 
-export function ProfileAvatar({ image, onChange, assistant = false }: { assistant?: boolean; image: string | null; onChange: (value: string | null) => void }) {
+export function ProfileAvatar({ image, onChange, assistant = false, dark }: { assistant?: boolean; dark?: boolean; image: string | null; onChange: (value: string | null) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -124,7 +124,7 @@ export function ProfileAvatar({ image, onChange, assistant = false }: { assistan
   }
 
   return <div className="profile-avatar">
-    {isPng(image) ? <span className="ui-avatar"><img src={image} alt={assistant ? '当前助手头像' : '当前用户头像'} /></span> : <Avatar user={!assistant} />}
+    {isPng(image) ? <span className="ui-avatar"><img src={image} alt={assistant ? '当前助手头像' : '当前用户头像'} /></span> : <Avatar user={!assistant} dark={dark} />}
     <Button aria-label={assistant ? '选择助手头像' : undefined} ref={pickButton} disabled={!native || pending} onClick={() => void choose()}>选择图片</Button>
     <Button aria-label={assistant ? '恢复默认助手头像' : undefined} disabled={!native || pending} onClick={() => void write({ kind: 'reset' })}>恢复默认</Button>
     {notice && !draft && <p role="status" className="profile-avatar-status">{notice}</p>}
@@ -183,16 +183,16 @@ function CropEditor({ draft, pending, notice, onCancel, onSave }: {
       <span aria-hidden="true" />
     </div>
     <label className="profile-avatar-range">缩放
-      <input type="range" min={100} max={400} value={position.zoom} disabled={pending}
+      <Input type="range" min={100} max={400} value={position.zoom} disabled={pending}
         onChange={event => setPosition({ ...position, zoom: event.currentTarget.valueAsNumber })} />
       <span aria-hidden="true">{(position.zoom / 100).toFixed(2)}×</span>
     </label>
     <label className="profile-avatar-range">水平位置
-      <input type="range" min={0} max={100} value={position.horizontal} disabled={pending || spanX === 0}
+      <Input type="range" min={0} max={100} value={position.horizontal} disabled={pending || spanX === 0}
         onChange={event => setPosition({ ...position, horizontal: event.currentTarget.valueAsNumber })} />
     </label>
     <label className="profile-avatar-range">垂直位置
-      <input type="range" min={0} max={100} value={position.vertical} disabled={pending || spanY === 0}
+      <Input type="range" min={0} max={100} value={position.vertical} disabled={pending || spanY === 0}
         onChange={event => setPosition({ ...position, vertical: event.currentTarget.valueAsNumber })} />
     </label>
     {notice && <p role="status" className="profile-avatar-status">{notice}</p>}

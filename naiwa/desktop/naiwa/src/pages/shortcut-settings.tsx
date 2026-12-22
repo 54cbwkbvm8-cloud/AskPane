@@ -1,18 +1,9 @@
-import { withPet } from '../desktop/edition'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { SettingsRow, SettingsSection } from '../components/layout'
 import { Button, Input, Switch } from '../components/ui/controls'
+import { useI18n } from '../design/i18n'
 import { manageShortcuts, native, safeMessage, type ShortcutAction, type ShortcutBindings, type ShortcutSnapshot } from '../desktop/api'
 
-const actions: [ShortcutAction, string][] = [
-  ['visibility', '显示或隐藏窗口'],
-  ['assistant', '唤出通用助手'],
-  ['quiz', '唤出搜题模式'],
-  ['pet', '显示或隐藏桌宠'],
-  ['region', '区域截图'],
-  ['screen', '当前屏幕截图'],
-  ['compact', '切换紧凑窗口'],
-]
 const messages = {
   invalid: '键位无效。使用 Ctrl、Alt、Win 中至少一个修饰键，再按字母、数字、空格或 F1–F24。',
   duplicate: '有两个操作使用了同一个组合键。',
@@ -30,6 +21,15 @@ export function shortcutFromKey(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 
 }
 
 export function ShortcutSettings() {
+  const { t, isEn } = useI18n()
+  const actions: [ShortcutAction, string][] = [
+    ['visibility', t('shortcut.visibility')],
+    ['assistant', t('shortcut.chat')],
+    ['pet', t('shortcut.pet')],
+    ['region', t('shortcut.region')],
+    ['screen', t('shortcut.screen')],
+    ['compact', t('shortcut.compact')],
+  ]
   const [state, setState] = useState<ShortcutSnapshot | null>(null)
   const [draft, setDraft] = useState<ShortcutBindings>({})
   const [recording, setRecording] = useState<ShortcutAction | null>(null)
@@ -59,12 +59,12 @@ export function ShortcutSettings() {
     busy.current = true
     setPending(true)
     try {
-      const bindings = Object.fromEntries(Object.entries(values).filter(([, value]) => value?.trim()))
+      const bindings = Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== 'quiz' && value?.trim()))
       const next = await manageShortcuts(reset ? { kind: 'reset', revision: state.revision }
         : { kind: 'replace', revision: state.revision, bindings })
       setState(next)
       if (!next.problem || next.problem === 'stale' || next.problem === 'rollback') setDraft(next.configured)
-      setNotice(next.problem ? messages[next.problem] : reset ? '默认键位已恢复。' : '快捷键已保存并在 Windows 生效。')
+      setNotice(next.problem ? messages[next.problem] : reset ? (isEn ? 'Default shortcuts restored.' : '默认键位已恢复。') : (isEn ? 'Shortcuts saved and active on Windows.' : '快捷键已保存并在 Windows 生效。'))
     } catch (error) {
       setNotice(safeMessage(error))
     } finally {
@@ -74,42 +74,44 @@ export function ShortcutSettings() {
   }
 
   const visibility = Object.values(state?.effective ?? {}).includes('visibility')
-  return <SettingsSection title="快捷键配置">
-    <SettingsRow id="visibility-shortcut-label" title="全局快捷键" description="启用或关闭窗口显隐键。">
-      <Switch aria-labelledby="visibility-shortcut-label" checked={visibility} disabled={!state || pending}
-        onCheckedChange={enabled => {
-          if (!state) return
-          void save(undefined, false, { ...state.configured, visibility: enabled ? state.configured.visibility || 'Ctrl+Alt+F10' : '' })
-        }} />
-    </SettingsRow>
-    <p className="muted">按键录入或直接输入组合键。留空即可禁用该操作。Windows 已占用的键位可手动输入以检查冲突。</p>
-    <form onSubmit={event => void save(event)}>
-      {actions.filter(([action]) => withPet || action !== 'pet').map(([action, label]) => {
-        const registered = Object.entries(state?.effective ?? {}).filter(([, value]) => value === action).map(([chord]) => chord.replace('Super', 'Win'))
-        return <SettingsRow key={action} title={label} description={state ? registered.join('、') || '当前未注册' : 'Windows 桌面设置'}>
-          <Input aria-label={`${label}键位`} value={draft[action] ?? ''} maxLength={36} disabled={!state || pending} placeholder="未设置"
-            onChange={event => edit(action, event.currentTarget.value)} onBlur={() => setRecording(null)}
-            onKeyDown={event => {
-              if (recording !== action) return
-              if (event.key === 'Tab') return
-              event.preventDefault()
-              if (event.key === 'Escape') { setRecording(null); return }
-              if (event.key === 'Backspace' || event.key === 'Delete') { edit(action, ''); setRecording(null); return }
-              const chord = shortcutFromKey(event)
-              if (chord) { edit(action, chord); setRecording(null) }
-            }} onFocus={event => { if (recording === action) event.currentTarget.select() }}
-            id={`shortcut-${action}`} />
-          <Button type="button" disabled={!state || pending} aria-label={`录入${label}`}
-            onClick={() => { document.getElementById(`shortcut-${action}`)?.focus(); setRecording(action) }}>
-            {recording === action ? '请按组合键' : '录入'}
-          </Button>
-        </SettingsRow>
-      })}
-      <div className="setting-actions">
-        <Button type="submit" variant="primary" disabled={!state || pending}>保存快捷键</Button>
-        <Button type="button" disabled={!state || pending} onClick={event => void save(event, true)}>恢复默认键位</Button>
-      </div>
-    </form>
+  return <>
+    <SettingsSection title={t('shortcut.section')}>
+      <SettingsRow id="visibility-shortcut-label" title={t('shortcut.global')} description={t('shortcut.globalDesc')}>
+        <Switch aria-labelledby="visibility-shortcut-label" checked={visibility} disabled={!state || pending}
+          onCheckedChange={enabled => {
+            if (!state) return
+            void save(undefined, false, { ...state.configured, visibility: enabled ? state.configured.visibility || 'Ctrl+Alt+F10' : '' })
+          }} />
+      </SettingsRow>
+      <p className="muted">{isEn ? 'Record a chord or type it directly. Leave blank to disable. Legacy quiz bindings remain compatible on upgrade.' : '按键录入或直接输入组合键。留空即可禁用该操作。Windows 已占用的键位可手动输入以检查冲突。'}</p>
+      <form className="shortcut-form" onSubmit={event => void save(event)}>
+        {actions.map(([action, label]) => {
+          const registered = Object.entries(state?.effective ?? {}).filter(([, value]) => value === action).map(([chord]) => chord.replace('Super', 'Win'))
+          return <SettingsRow key={action} title={label} description={state ? registered.join('、') || (isEn ? 'Not registered' : '当前未注册') : (isEn ? 'Windows desktop setting' : 'Windows 桌面设置')}>
+            <Input aria-label={isEn ? `${label} shortcut` : `${label}键位`} value={draft[action] ?? ''} maxLength={36} disabled={!state || pending} placeholder={isEn ? 'Unset' : '未设置'}
+              onChange={event => edit(action, event.currentTarget.value)} onBlur={() => setRecording(null)}
+              onKeyDown={event => {
+                if (recording !== action) return
+                if (event.key === 'Tab') return
+                event.preventDefault()
+                if (event.key === 'Escape') { setRecording(null); return }
+                if (event.key === 'Backspace' || event.key === 'Delete') { edit(action, ''); setRecording(null); return }
+                const chord = shortcutFromKey(event)
+                if (chord) { edit(action, chord); setRecording(null) }
+              }} onFocus={event => { if (recording === action) event.currentTarget.select() }}
+              id={`shortcut-${action}`} />
+            <Button type="button" disabled={!state || pending} aria-label={isEn ? `Record ${label}` : `录入${label}`}
+              onClick={() => { document.getElementById(`shortcut-${action}`)?.focus(); setRecording(action) }}>
+              {recording === action ? t('shortcut.recording') : t('shortcut.record')}
+            </Button>
+          </SettingsRow>
+        })}
+        <footer className="settings-footer">
+          <Button type="button" disabled={!state || pending} onClick={event => void save(event, true)}>{t('shortcut.reset')}</Button>
+          <Button type="submit" variant="primary" disabled={!state || pending}>{t('shortcut.save')}</Button>
+        </footer>
+      </form>
+    </SettingsSection>
     {notice && <p role="status" className="setting-notice">{notice}</p>}
-  </SettingsSection>
+  </>
 }

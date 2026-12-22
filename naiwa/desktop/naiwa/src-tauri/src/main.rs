@@ -20,6 +20,7 @@ mod history;
 #[cfg(windows)]
 mod hotkeys;
 mod ipc;
+mod memory;
 #[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
@@ -52,28 +53,34 @@ use tauri::{
 #[tauri::command]
 async fn ai_start(
     service: State<'_, AiService>,
-    _app: tauri::AppHandle,
-    request: Start,
+    app: tauri::AppHandle,
+    mut request: Start,
     output: Channel<Chunk>,
 ) -> Result<Terminal, Error> {
     #[cfg(windows)]
-    let request = {
-        let mut request = request;
+    {
         if let Some(grant) = request.image_grant.as_deref() {
             if !request.attachment_ids.is_empty() {
                 return Err(Error::BadInput);
             }
-            request.picture = Some(_app.state::<capture::Capture>().consume(grant)?);
+            request.picture = Some(app.state::<capture::Capture>().consume(grant)?);
         }
-        request.selected = _app
+        request.selected = app
             .state::<attachments::AttachmentStore>()
             .take(&request.attachment_ids)?;
-        request
-    };
+    }
     #[cfg(not(windows))]
     if !request.attachment_ids.is_empty() {
         return Err(Error::BadInput);
     }
+    let query = request.text.clone();
+    let app_for_memory = app.clone();
+    request.memory = tauri::async_runtime::spawn_blocking(move || {
+        memory::recall_for_query(&app_for_memory, &query)
+    })
+    .await
+    .ok()
+    .flatten();
     service.start(request, output).await
 }
 
@@ -171,6 +178,7 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(AiService::default())
         .manage(history::History::default())
+        .manage(memory::MemoryStore::default())
         .manage(ui_preferences::UiPreferences::default());
     #[cfg(windows)]
     let builder = builder
@@ -198,6 +206,7 @@ fn main() {
             ai_save_key,
             ai_settings,
             history::chat_history,
+            memory::memory_manage,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             avatar::personal::chat_personalization,
@@ -208,6 +217,7 @@ fn main() {
             window::window_policy,
             window::window_options,
             window::window_opacity,
+            window::window_theme_icon,
             hotkeys::shortcut_bindings,
             capture::screenshot_control,
             capture::screenshot_pixels,
@@ -221,6 +231,7 @@ fn main() {
         ai_save_key,
         ai_settings,
         history::chat_history,
+        memory::memory_manage,
         ui_preferences::appearance_preferences
     ]);
 

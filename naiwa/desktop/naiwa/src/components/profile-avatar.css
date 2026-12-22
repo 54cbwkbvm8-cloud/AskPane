@@ -48,7 +48,6 @@
 .profile-avatar-range input {
   width: 100%;
   margin: 0;
-  accent-color: var(--app-text);
 }
 
 .profile-avatar-range span {

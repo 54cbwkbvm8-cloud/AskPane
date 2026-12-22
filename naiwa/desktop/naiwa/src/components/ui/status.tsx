@@ -19,7 +19,7 @@ export function LoadingIndicator({ label }: { label: string }) {
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="empty-state"><img className="welcome-avatar" src="./askpane.png" alt="" /><h2>{title}</h2>{children}</div>
+  return <div className="empty-state"><h2>{title}</h2>{children}</div>
 }
 
 export function ErrorState({ children }: { children: ReactNode }) {

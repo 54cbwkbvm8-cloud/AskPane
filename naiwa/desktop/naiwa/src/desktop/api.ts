@@ -5,7 +5,17 @@ export const native = isTauri()
 export const maxInputBytes = 2000
 export type Chunk = { id: number; session: number; seq: number; text: string }
 export type HistoryItem = { role: 'user' | 'assistant'; content: string }
-export type AiStatus = { compatible_origin?: string; credential: 'configured' | 'missing'; model: string; mode: 'quiz' | 'global_assistant'; streaming: boolean; images: boolean; timeout_seconds: number }
+export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high'
+export type AiStatus = {
+  compatible_origin?: string
+  credential: 'configured' | 'missing'
+  model: string
+  mode: 'quiz' | 'global_assistant'
+  thinking_effort?: ThinkingEffort
+  streaming: boolean
+  images: boolean
+  timeout_seconds: number
+}
 type AiRequest = { id: number; session: number; text: string; history: HistoryItem[]; attachmentIds?: number[]; imageGrant?: string }
 type Terminal = { status: 'completed' | 'cancelled' } | { status: 'timed_out' | 'failed'; code: string }
 export type WindowAction = 'topmost' | 'passive' | 'compact' | 'activate' | 'shortcut' | 'close_to_tray' | 'restore_position'
@@ -38,7 +48,14 @@ export function saveAiKey(key: string, target?: string) {
 }
 
 export type Persona = { strength: 'off' | 'light' | 'full'; style: 'classmate' | 'lab' | 'slow'; prompt: string }
-export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & { schema_version: 1; system_prompt: string | null; persona?: Persona; compatible_origin?: string; thinking?: boolean }
+export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds'> & {
+  schema_version: 1
+  system_prompt: string | null
+  persona?: Persona
+  compatible_origin?: string
+  thinking?: boolean
+  thinking_effort?: ThinkingEffort
+}
 export type AiSettings = AiSettingsInput & { credential: AiStatus['credential']; provider: 'deepseek' | 'compatible'; origin: string; source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved' }
 type AiSettingsAction = { kind: 'get' | 'reset' | 'test_connection' } | { kind: 'delete_key'; target?: string }
   | { kind: 'update'; settings: AiSettingsInput }
@@ -97,6 +114,10 @@ export function saveWindowOpacity(percent: number) {
   return invoke<void>('window_opacity', { percent })
 }
 
+export function setWindowThemeIcon(dark: boolean) {
+  return invoke<void>('window_theme_icon', { dark })
+}
+
 export function performPet(action: PetAction, dark: boolean) {
   return invoke<PetStatus>('pet_demo', { action, dark })
 }
@@ -145,6 +166,8 @@ export function safeMessage(error: unknown) {
     case 'exited': return 'AI 服务意外退出。下次发送会重新启动服务。'
     case 'busy': return '操作暂不可用，组件忙碌或快捷键已占用。'
     case 'identity': return '本地组件身份核验失败。'
+    case 'memory_full': return '本机记忆已达 50 条上限，请清理后再添加。'
+    case 'memory_sensitive': return '检测到疑似密钥、Token 或密码，已拒绝存入记忆。'
     case 'cancelled': return '已停止生成。'
     default: return '本地操作未完成。'
   }

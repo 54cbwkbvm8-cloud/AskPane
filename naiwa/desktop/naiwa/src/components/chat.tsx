@@ -1,6 +1,9 @@
+import { DropdownMenu as RadixMenu } from 'radix-ui'
 import { lazy, memo, Suspense, useLayoutEffect, useRef, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useI18n } from '../design/i18n'
+import type { ThinkingEffort } from '../desktop/api'
 import type { Message } from '../state/conversation'
-import { Avatar, IconButton, Textarea } from './ui/controls'
+import { Avatar, Button, IconButton, Textarea } from './ui/controls'
 import { LoadingIndicator } from './ui/status'
 import { Tooltip } from './ui/surfaces'
 import { Icon, type IconName } from './icons'
@@ -8,14 +11,16 @@ import { Icon, type IconName } from './icons'
 const Markdown = lazy(() => import('./markdown'))
 const CopyAction = lazy(() => import('./markdown').then(module => ({ default: module.CopyAction })))
 
-type Actions = { edit?: () => void; regenerate?: () => void; remove?: () => void }
+type Actions = { edit?: () => void; regenerate?: () => void; remove?: () => void; saveMemory?: () => void }
 
-export function MessageActions({ text, edit, regenerate, remove }: { text: string } & Actions) {
+export function MessageActions({ text, edit, regenerate, remove, saveMemory }: { text: string } & Actions) {
+  const { t } = useI18n()
   return <div className="message-actions">
-    {text && <Suspense><CopyAction label="复制消息" text={text} /></Suspense>}
-    {edit && <IconButton aria-label="编辑消息" onClick={edit}><Icon name="edit" /></IconButton>}
-    {regenerate && <IconButton aria-label="重新生成或重试" onClick={regenerate}><Icon name="retry" /></IconButton>}
-    {remove && <IconButton aria-label="删除消息" onClick={remove}><Icon name="close" /></IconButton>}
+    {text && <Suspense><CopyAction label={t('chat.copy')} text={text} /></Suspense>}
+    {saveMemory && text && <IconButton aria-label={t('chat.saveMemory')} title={t('chat.saveMemory')} onClick={saveMemory}><Icon name="memory" /></IconButton>}
+    {edit && <IconButton aria-label={t('chat.edit')} title={t('chat.edit')} onClick={edit}><Icon name="edit" /></IconButton>}
+    {regenerate && <IconButton aria-label={t('chat.regenerate')} title={t('chat.regenerate')} onClick={regenerate}><Icon name="retry" /></IconButton>}
+    {remove && <IconButton aria-label={t('chat.deleteTurn')} title={t('chat.deleteTurn')} onClick={remove}><Icon name="close" /></IconButton>}
   </div>
 }
 
@@ -26,33 +31,47 @@ export const UserMessage = memo(function UserMessage({ message, actions, avatar 
 })
 
 export function ThinkingIndicator() {
-  return <LoadingIndicator label="正在思考…" />
+  const { t } = useI18n()
+  return <LoadingIndicator label={t('chat.thinking')} />
 }
 
 export function StreamingIndicator() {
-  return <span className="streaming-indicator" role="status">正在生成<span aria-hidden="true">…</span></span>
+  const { t } = useI18n()
+  return <span className="streaming-indicator" role="status">{t('chat.generating')}</span>
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions, avatar }: { avatar?: string | null; message: Message; streaming: boolean; actions?: Actions }) {
+export const AssistantMessage = memo(function AssistantMessage({ message, streaming, actions, avatar, dark }: { avatar?: string | null; dark?: boolean; message: Message; streaming: boolean; actions?: Actions }) {
+  const { t } = useI18n()
   return <article className="message assistant" aria-label="AskPane">
-    <Avatar src={avatar ?? undefined} /><div className="answer">
+    <Avatar dark={dark} src={avatar ?? undefined} /><div className="answer">
       <div className="message-byline"><strong>AskPane</strong>{streaming && message.body && <StreamingIndicator />}</div>
       <div className="bubble">
         {message.body ? <Suspense fallback={<div className="message-fallback">{message.body}</div>}><Markdown text={message.body} /></Suspense> : streaming ? <ThinkingIndicator /> : null}
       </div>
       {!streaming && message.status && message.status !== 'completed' && <p className="muted">
-        {message.status === 'cancelled' ? '已停止生成' : message.status === 'failed' ? '回答未完成' : '生成中断'}
+        {message.status === 'cancelled' ? t('chat.stopped') : message.status === 'failed' ? t('chat.failed') : t('chat.interrupted')}
       </p>}
       {!streaming && <MessageActions text={message.body} {...actions} />}
     </div>
   </article>
 })
 
-export const ChatMessage = memo(function ChatMessage({ message, streaming = false, assistantAvatar, userAvatar, onEdit, onRegenerate, onRemove }: { message: Message; streaming?: boolean; assistantAvatar?: string | null; userAvatar?: string | null; onEdit?: (id: number) => void; onRegenerate?: (id: number) => void; onRemove?: (id: number) => void }) {
+export const ChatMessage = memo(function ChatMessage({ message, streaming = false, assistantAvatar, userAvatar, dark, onEdit, onRegenerate, onRemove, onSaveMemory }: {
+  message: Message
+  streaming?: boolean
+  assistantAvatar?: string | null
+  userAvatar?: string | null
+  dark?: boolean
+  onEdit?: (id: number) => void
+  onRegenerate?: (id: number) => void
+  onRemove?: (id: number) => void
+  onSaveMemory?: (body: string) => void
+}) {
   const remove = onRemove && (() => onRemove(message.id))
+  const saveMemory = onSaveMemory && message.body.trim() ? () => onSaveMemory(message.body) : undefined
   return message.author === 'assistant'
-    ? <AssistantMessage avatar={assistantAvatar} message={message} streaming={streaming} actions={{ remove, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
-    : <UserMessage message={message} avatar={userAvatar} actions={{ remove, edit: onEdit && (() => onEdit(message.id)) }} />
+    ? <AssistantMessage avatar={assistantAvatar} dark={dark} message={message} streaming={streaming} actions={{ remove, saveMemory, regenerate: onRegenerate && (() => onRegenerate(message.id)) }} />
+    : <UserMessage message={message} avatar={userAvatar} actions={{ remove, saveMemory, edit: onEdit && (() => onEdit(message.id)) }} />
 })
 
 export const ChatBubble = ChatMessage
@@ -72,11 +91,75 @@ export function ScreenshotPreview({ src, onRemove }: { src: string; onRemove?: (
 }
 
 export function StopGeneratingButton({ onStop, stopping }: { onStop: () => void; stopping?: boolean }) {
-  return <IconButton className="send" variant="primary" aria-label="停止生成" disabled={stopping} onClick={onStop}><Icon name="stop" /></IconButton>
+  const { t } = useI18n()
+  return <IconButton className="send" variant="primary" aria-label={t('chat.stop')} disabled={stopping} onClick={onStop}><Icon name="stop" /></IconButton>
 }
 
 export function ScrollToBottom({ onClick }: { onClick: () => void }) {
-  return <Tooltip text="回到底部"><IconButton className="scroll-bottom" variant="soft" aria-label="回到底部" onClick={onClick}><Icon name="down" /></IconButton></Tooltip>
+  const { t } = useI18n()
+  return <Tooltip text={t('chat.backToBottom')}><IconButton className="scroll-bottom" variant="soft" aria-label={t('chat.backToBottom')} onClick={onClick}><Icon name="down" /></IconButton></Tooltip>
+}
+
+export type WorkMode = 'quiz' | 'global_assistant'
+export type ComposerMode = 'chat' | 'local_computer' | 'cloud_computer'
+
+export type ComposerModelOption = {
+  id: string
+  label: string
+  detailZh: string
+  detailEn: string
+  provider: string
+  preview?: boolean
+}
+
+export const connectedDeepSeekModels: ComposerModelOption[] = [
+  { id: 'deepseek-flash', label: 'deepseek-flash', detailZh: 'DeepSeek-V4.1-Flash · 快速响应 · 支持图文', detailEn: 'DeepSeek-V4.1-Flash · Fast · Vision', provider: 'DeepSeek' },
+  { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro', detailZh: 'DeepSeek-V4-Pro · 旗舰深度推理 · 纯文本', detailEn: 'DeepSeek-V4-Pro · Flagship reasoning · Text', provider: 'DeepSeek' },
+]
+
+export const previewModelGroups: { provider: string; items: ComposerModelOption[] }[] = [
+  {
+    provider: 'OpenAI',
+    items: [
+      { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'OpenAI', preview: true },
+      { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol', detailZh: '均衡主力 · 多模态', detailEn: 'Balanced flagship · Multimodal', provider: 'OpenAI', preview: true },
+      { id: 'gpt-6-luna', label: 'gpt-6-luna', detailZh: '轻量高速', detailEn: 'Lightweight & fast', provider: 'OpenAI', preview: true },
+    ],
+  },
+  {
+    provider: 'Anthropic',
+    items: [
+      { id: 'claude-fable-5-2', label: 'claude-fable-5-2', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'Anthropic', preview: true },
+      { id: 'claude-opus-5-6', label: 'claude-opus-5-6', detailZh: '复杂知识与编码', detailEn: 'Complex knowledge & coding', provider: 'Anthropic', preview: true },
+      { id: 'claude-sonnet-5-6', label: 'claude-sonnet-5-6', detailZh: '速度与智能均衡', detailEn: 'Balanced speed & intelligence', provider: 'Anthropic', preview: true },
+      { id: 'claude-haiku-5-5', label: 'claude-haiku-5-5', detailZh: '极速轻量', detailEn: 'Ultra-fast lightweight', provider: 'Anthropic', preview: true },
+    ],
+  },
+  {
+    provider: 'Google',
+    items: [
+      { id: 'gemini-4-carbon', label: 'gemini-4-carbon', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'Google', preview: true },
+      { id: 'gemini-4-neon', label: 'gemini-4-neon', detailZh: '高性能均衡 · 多模态', detailEn: 'High-perf balanced · Multimodal', provider: 'Google', preview: true },
+      { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen', detailZh: '高速轻量执行', detailEn: 'Fast lightweight execution', provider: 'Google', preview: true },
+    ],
+  },
+]
+
+export const previewModelOptions: ComposerModelOption[] = previewModelGroups.flatMap(group => group.items)
+
+function buildConnectedModels(activeModel?: string, compatibleOrigin?: string) {
+  const connected: ComposerModelOption[] = []
+  if (compatibleOrigin && activeModel) {
+    let host = '兼容服务'
+    try { host = new URL(compatibleOrigin).hostname } catch { /* fallback */ }
+    connected.push({ id: activeModel, label: activeModel, detailZh: `当前兼容服务 · ${host}`, detailEn: `Compatible service · ${host}`, provider: host })
+  } else {
+    connected.push(...connectedDeepSeekModels)
+    if (activeModel && !connected.some(item => item.id === activeModel)) {
+      connected.unshift({ id: activeModel, label: activeModel, detailZh: '当前已配置模型', detailEn: 'Configured model', provider: 'DeepSeek' })
+    }
+  }
+  return connected
 }
 
 type ComposerProps = {
@@ -94,14 +177,29 @@ type ComposerProps = {
   hasAttachments?: boolean
   editor?: Ref<HTMLTextAreaElement>
   children?: ReactNode
-  model?: string
+  composerMode?: ComposerMode
+  onComposerModeChange?: (mode: ComposerMode) => void
+  selectedModel?: string
+  activeModel?: string
+  compatibleOrigin?: string
+  modelPending?: boolean
+  previewModelActive?: boolean
+  onModelSelect?: (model: string, preview: boolean) => void
+  onManageModels?: () => void
+  thinkingEffort?: ThinkingEffort
+  thinkingPending?: boolean
+  thinkingSupported?: boolean
+  onThinkingChange?: (effort: ThinkingEffort) => void
 }
 
 function PendingTool({ label, icon }: { label: string; icon: IconName }) {
   return <Tooltip text={`${label} · 尚未接入`}><span className="composer-tool" tabIndex={0} aria-label={`${label}，尚未接入`} role="button" aria-disabled="true"><Icon name={icon} /></span></Tooltip>
 }
 
-export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children, model }: ComposerProps) {
+export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children,
+  composerMode = 'chat', onComposerModeChange, selectedModel, activeModel, compatibleOrigin, modelPending = false, previewModelActive = false, onModelSelect, onManageModels,
+  thinkingEffort = 'off', thinkingPending = false, thinkingSupported = true, onThinkingChange }: ComposerProps) {
+  const { t, isEn } = useI18n()
   const form = useRef<HTMLFormElement>(null)
   const composing = useRef(false)
   useLayoutEffect(() => {
@@ -125,9 +223,32 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
     return () => observer.disconnect()
   }, [draft])
 
+  const modeChoices: { value: ComposerMode; label: string; description: string; preview?: boolean; icon: IconName }[] = [
+    { value: 'chat', label: t('mode.chat'), description: t('mode.chatDesc'), icon: 'chat' },
+    { value: 'local_computer', label: t('mode.localComputer'), description: t('mode.localComputerDesc'), preview: true, icon: 'laptop' },
+    { value: 'cloud_computer', label: t('mode.cloudComputer'), description: t('mode.cloudComputerDesc'), preview: true, icon: 'cloud' },
+  ]
+  const currentModeChoice = modeChoices.find(item => item.value === composerMode) ?? modeChoices[0]
+
+  const connectedModels = buildConnectedModels(activeModel, compatibleOrigin)
+  const connectedLabel = compatibleOrigin ? t('model.connectedCompatible') : t('model.connectedDeepSeek')
+  const displayModel = selectedModel || activeModel || 'deepseek-flash'
+  const modelTooltip = previewModelActive
+    ? `${displayModel} (${t('model.previewNotice')})`
+    : displayModel
+
+  const thinkingChoices: { value: ThinkingEffort; label: string; description: string }[] = [
+    { value: 'off', label: t('thinking.off'), description: t('thinking.offDesc') },
+    { value: 'low', label: t('thinking.low'), description: t('thinking.lowDesc') },
+    { value: 'medium', label: t('thinking.medium'), description: t('thinking.mediumDesc') },
+    { value: 'high', label: t('thinking.high'), description: t('thinking.highDesc') },
+  ]
+  const activeThinking = thinkingChoices.find(item => item.value === thinkingEffort) ?? thinkingChoices[0]
+  const effectiveThinking = thinkingSupported ? activeThinking : thinkingChoices[0]
+
   return <form ref={form} className="composer column" onSubmit={onSend}>
     {children && <div className="composer-extras">{children}</div>}
-    <Textarea ref={editor} aria-label="输入你的问题" placeholder="输入你的问题" rows={1} maxLength={2000} aria-invalid={invalid}
+    <Textarea ref={editor} aria-label={t('chat.inputPlaceholder')} placeholder={t('chat.inputPlaceholder')} rows={1} maxLength={2000} aria-invalid={invalid}
       value={draft} onPointerDown={onIntent} onChange={event => onDraft(event.target.value)} onCompositionStart={() => { composing.current = true }}
       onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
         if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -136,14 +257,119 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
       }} />
     <div className="composer-toolbar">
       <div className="composer-tools">
-        {onAttachments ? <Tooltip text="添加附件"><IconButton type="button" aria-label="添加附件" disabled={busy} onClick={onAttachments}><Icon name="paperclip" /></IconButton></Tooltip>
-          : <PendingTool label="附件" icon="paperclip" />}
-        {onCapture ? <Tooltip text="屏幕截图"><IconButton type="button" aria-label="屏幕截图" disabled={busy} onClick={onCapture}><Icon name="capture" /></IconButton></Tooltip>
-          : <PendingTool label="截图" icon="capture" />}{onVoice ? <Tooltip text="语音输入"><IconButton type="button" aria-label="语音输入" disabled={busy} onClick={onVoice}><Icon name="mic" /></IconButton></Tooltip> : <PendingTool label="语音" icon="mic" />}
-        {model && <span className="composer-model" title={model}>{model}</span>}
+        <div className="composer-icon-tools">
+          {onAttachments ? <Tooltip text={t('chat.addAttachment')}><IconButton type="button" aria-label={t('chat.addAttachment')} disabled={busy} onClick={onAttachments}><Icon name="paperclip" /></IconButton></Tooltip>
+            : <PendingTool label={t('chat.addAttachment')} icon="paperclip" />}
+          {onCapture ? <Tooltip text={t('chat.capture')}><IconButton type="button" aria-label={t('chat.capture')} disabled={busy} onClick={onCapture}><Icon name="capture" /></IconButton></Tooltip>
+            : <PendingTool label={t('chat.capture')} icon="capture" />}
+          {onVoice ? <Tooltip text={t('chat.voice')}><IconButton type="button" aria-label={t('chat.voice')} disabled={busy} onClick={onVoice}><Icon name="mic" /></IconButton></Tooltip>
+            : <PendingTool label={t('chat.voice')} icon="mic" />}
+        </div>
+        <div className="composer-selectors">
+          <RadixMenu.Root>
+            <RadixMenu.Trigger asChild>
+              <Button type="button" variant="ghost" className="composer-select composer-mode-btn" aria-label={t('mode.buttonAria')} disabled={busy} title={currentModeChoice.label}>
+                <span>{currentModeChoice.label}</span>
+                {currentModeChoice.preview && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
+                <Icon name="down" />
+              </Button>
+            </RadixMenu.Trigger>
+            <RadixMenu.Portal>
+              <RadixMenu.Content className="ui-popover composer-menu" side="top" align="start" sideOffset={8} collisionPadding={12}>
+                <RadixMenu.Label className="composer-menu-label">{t('mode.menuLabel')}</RadixMenu.Label>
+                <RadixMenu.RadioGroup value={composerMode} onValueChange={value => {
+                  if (value === 'chat' || value === 'local_computer' || value === 'cloud_computer') onComposerModeChange?.(value)
+                }}>
+                  {modeChoices.map(choice => <RadixMenu.RadioItem key={choice.value} value={choice.value} className="ui-menu-item composer-menu-item">
+                    <span className="composer-item-copy">
+                      <span className="composer-item-title">
+                        <strong>{choice.label}</strong>
+                        {choice.preview && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
+                      </span>
+                      <small>{choice.description}</small>
+                    </span>
+                    <span className="composer-item-check" aria-hidden="true">{composerMode === choice.value && <Icon name="check" />}</span>
+                  </RadixMenu.RadioItem>)}
+                </RadixMenu.RadioGroup>
+                <p className="composer-preview-note" data-active={composerMode !== 'chat' || undefined}>{t('mode.previewFooter')}</p>
+              </RadixMenu.Content>
+            </RadixMenu.Portal>
+          </RadixMenu.Root>
+
+          <RadixMenu.Root>
+            <RadixMenu.Trigger asChild>
+              <Button type="button" variant="ghost" className="composer-select composer-model-btn" aria-label={t('model.buttonAria')} disabled={busy || modelPending} title={modelTooltip}>
+                <span className="composer-model-name">{displayModel}</span>
+                {previewModelActive && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
+                <Icon name="down" />
+              </Button>
+            </RadixMenu.Trigger>
+            <RadixMenu.Portal>
+              <RadixMenu.Content className="ui-popover composer-menu composer-model-menu" side="top" align="start" sideOffset={8} collisionPadding={12}>
+                <div className="composer-model-scroll">
+                  <RadixMenu.RadioGroup value={displayModel} onValueChange={value => {
+                    const isPreview = previewModelOptions.some(item => item.id === value)
+                    onModelSelect?.(value, isPreview)
+                  }}>
+                    <RadixMenu.Label className="composer-menu-label">{connectedLabel}</RadixMenu.Label>
+                    {connectedModels.map(item => <RadixMenu.RadioItem key={item.id} value={item.id} className="ui-menu-item composer-menu-item">
+                      <span className="composer-item-copy"><strong>{item.label}</strong><small>{isEn ? item.detailEn : item.detailZh}</small></span>
+                      <span className="composer-item-check" aria-hidden="true">{displayModel === item.id && <Icon name="check" />}</span>
+                    </RadixMenu.RadioItem>)}
+                    <RadixMenu.Label className="composer-menu-label composer-menu-label-spaced">{t('model.previewHeader')}</RadixMenu.Label>
+                    {previewModelGroups.map(group => <RadixMenu.Group key={group.provider}>
+                      <RadixMenu.Label className="composer-provider-label">{group.provider}</RadixMenu.Label>
+                      {group.items.map(item => <RadixMenu.RadioItem key={item.id} value={item.id} className="ui-menu-item composer-menu-item">
+                        <span className="composer-item-copy">
+                          <span className="composer-item-title"><strong>{item.label}</strong><span className="composer-preview-pill">{t('mode.previewBadge')}</span></span>
+                          <small>{isEn ? item.detailEn : item.detailZh}</small>
+                        </span>
+                        <span className="composer-item-check" aria-hidden="true">{displayModel === item.id && <Icon name="check" />}</span>
+                      </RadixMenu.RadioItem>)}
+                    </RadixMenu.Group>)}
+                  </RadixMenu.RadioGroup>
+                </div>
+                <p className="composer-preview-note" data-active={previewModelActive || undefined}>
+                  {t('model.previewNotice')}
+                </p>
+                {onManageModels && <div className="composer-menu-footer">
+                  <RadixMenu.Item className="ui-menu-item composer-manage-item" onSelect={onManageModels}>
+                    <span>{t('model.manage')}</span><Icon name="chevron" />
+                  </RadixMenu.Item>
+                </div>}
+              </RadixMenu.Content>
+            </RadixMenu.Portal>
+          </RadixMenu.Root>
+
+          <RadixMenu.Root>
+            <RadixMenu.Trigger asChild>
+              <Button type="button" variant="ghost" className="composer-select composer-thinking-btn" aria-label={t('thinking.buttonAria')}
+                disabled={busy || thinkingPending} title={`${t('thinking.menuLabel')}: ${effectiveThinking.label}`}>
+                <Icon name="brain" />
+                <span className="composer-thinking-label">{isEn ? `${t('thinking.prefix')}: ${effectiveThinking.label}` : `${t('thinking.prefix')}：${effectiveThinking.label}`}</span>
+                <Icon name="down" />
+              </Button>
+            </RadixMenu.Trigger>
+            <RadixMenu.Portal>
+              <RadixMenu.Content className="ui-popover composer-menu composer-thinking-menu" side="top" align="start" sideOffset={8} collisionPadding={12}>
+                <RadixMenu.Label className="composer-menu-label">{t('thinking.menuLabel')}</RadixMenu.Label>
+                <RadixMenu.RadioGroup value={effectiveThinking.value} onValueChange={value => {
+                  if (value === 'off' || value === 'low' || value === 'medium' || value === 'high') onThinkingChange?.(value)
+                }}>
+                  {thinkingChoices.map(choice => <RadixMenu.RadioItem key={choice.value} value={choice.value}
+                    disabled={!thinkingSupported && choice.value !== 'off'} className="ui-menu-item composer-menu-item">
+                    <span className="composer-item-copy"><strong>{choice.label}</strong><small>{choice.description}</small></span>
+                    <span className="composer-item-check" aria-hidden="true">{effectiveThinking.value === choice.value && <Icon name="check" />}</span>
+                  </RadixMenu.RadioItem>)}
+                </RadixMenu.RadioGroup>
+                <p className="composer-preview-note">{thinkingSupported ? t('thinking.footer') : t('thinking.unsupported')}</p>
+              </RadixMenu.Content>
+            </RadixMenu.Portal>
+          </RadixMenu.Root>
+        </div>
       </div>
       {busy || stopping ? <StopGeneratingButton stopping={stopping} onStop={onStop} />
-        : <IconButton type="submit" variant="primary" className="send" aria-label="发送" disabled={(!draft.trim() && !hasAttachments) || invalid}><Icon name="arrow" /></IconButton>}
+        : <IconButton type="submit" variant="primary" className="send" aria-label={t('chat.send')} disabled={(!draft.trim() && !hasAttachments) || invalid}><Icon name="arrow" /></IconButton>}
     </div>
   </form>
 }

@@ -26,6 +26,16 @@ pub enum Emphasis {
     Faint,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Language {
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en")]
+    En,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Appearance {
@@ -34,6 +44,8 @@ pub struct Appearance {
     reduced: bool,
     emphasis: Emphasis,
     font_scale: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<Language>,
 }
 
 impl Appearance {
@@ -95,4 +107,34 @@ pub async fn appearance_preferences(
     })
     .await
     .map_err(|_| Error::Io)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_appearance_without_language_loads_cleanly_and_new_language_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("appearance-v1.json");
+        std::fs::write(
+            &path,
+            r#"{"schema_version":1,"theme":"light","reduced":false,"emphasis":"lighter","font_scale":100}"#,
+        )
+        .unwrap();
+        let loaded = load(&path).unwrap().expect("legacy file should load");
+        assert_eq!(loaded.language, None);
+
+        let updated = Appearance {
+            schema_version: 1,
+            theme: Theme::Dark,
+            reduced: true,
+            emphasis: Emphasis::Light,
+            font_scale: 110,
+            language: Some(Language::En),
+        };
+        std::fs::write(&path, serde_json::to_vec(&updated).unwrap()).unwrap();
+        let reloaded = load(&path).unwrap().expect("updated file should load");
+        assert_eq!(reloaded.language, Some(Language::En));
+    }
 }

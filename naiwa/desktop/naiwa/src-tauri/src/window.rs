@@ -7,14 +7,46 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Mutex,
+    Mutex, OnceLock,
 };
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State,
     WebviewWindow, WindowEvent,
 };
+
+const DARK_ICON_PNG: &[u8] = include_bytes!("../../public/askpane.png");
+const LIGHT_ICON_PNG: &[u8] = include_bytes!("../../public/askpane-light.png");
+const RUNTIME_ICON_SIZE: u32 = 64;
+
+fn decode_theme_icon(png: &[u8]) -> Result<Vec<u8>, Error> {
+    let decoded =
+        image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|_| Error::Io)?;
+    let resized = decoded.resize_exact(
+        RUNTIME_ICON_SIZE,
+        RUNTIME_ICON_SIZE,
+        image::imageops::FilterType::Lanczos3,
+    );
+    Ok(resized.to_rgba8().into_raw())
+}
+
+fn theme_icon(dark: bool) -> Result<Image<'static>, Error> {
+    static DARK: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    static LIGHT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let cache = if dark { &DARK } else { &LIGHT };
+    let source = if dark { DARK_ICON_PNG } else { LIGHT_ICON_PNG };
+    let rgba = cache
+        .get_or_init(|| decode_theme_icon(source).ok())
+        .as_ref()
+        .ok_or(Error::Io)?;
+    Ok(Image::new_owned(
+        rgba.clone(),
+        RUNTIME_ICON_SIZE,
+        RUNTIME_ICON_SIZE,
+    ))
+}
 
 #[derive(Default)]
 pub struct Policies {
@@ -142,6 +174,54 @@ pub fn window_opacity(window: WebviewWindow, percent: u8) -> Result<(), Error> {
     change_preferences(&window, |preferences| preferences.opacity = percent)
 }
 
+#[cfg(windows)]
+fn sync_taskbar_icon(window: &WebviewWindow) {
+    use std::sync::atomic::AtomicIsize;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CopyIcon, DestroyIcon, SendMessageW, HICON, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON,
+    };
+
+    static OWNED_BIG_ICON: AtomicIsize = AtomicIsize::new(0);
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    // SAFETY: `hwnd.0` is the live main window handle owned by this process. Tauri's
+    // `window.set_icon` applies `ICON_SMALL`; copying that handle gives `ICON_BIG`
+    // (taskbar / Alt-Tab) an independent lifetime, and we only destroy handles we created.
+    unsafe {
+        let small = SendMessageW(hwnd.0, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
+        if small.is_null() {
+            return;
+        }
+        let copied = CopyIcon(small);
+        if copied.is_null() {
+            return;
+        }
+        SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, copied as isize);
+        let previous = OWNED_BIG_ICON.swap(copied as isize, Ordering::AcqRel);
+        if previous != 0 {
+            DestroyIcon(previous as HICON);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn window_theme_icon(window: WebviewWindow, dark: bool) -> Result<(), Error> {
+    if window.label() != "main" {
+        return Err(Error::Identity);
+    }
+    allow_window_mutation(&window.state::<Shutdown>())?;
+    let icon = theme_icon(dark)?;
+    window.set_icon(icon.clone()).map_err(|_| Error::Io)?;
+    #[cfg(windows)]
+    sync_taskbar_icon(&window);
+    if let Some(tray) = window.app_handle().tray_by_id("m1-tray") {
+        tray.set_icon(Some(icon)).map_err(|_| Error::Io)?;
+    }
+    Ok(())
+}
+
 fn allow_window_mutation(shutdown: &Shutdown) -> Result<(), Error> {
     if shutdown.started() {
         Err(Error::Cancelled)
@@ -244,15 +324,8 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     });
     let show_item = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)?;
-    let pet_item = MenuItem::with_id(
-        app,
-        "pet",
-        "显示或隐藏桌宠",
-        cfg!(feature = "private-pet"),
-        None::<&str>,
-    )?;
-    let quiz_item = MenuItem::with_id(app, "quiz", "搜题模式", true, None::<&str>)?;
-    let assistant_item = MenuItem::with_id(app, "assistant", "通用助手模式", true, None::<&str>)?;
+    let pet_item = MenuItem::with_id(app, "pet", "显示或隐藏桌宠", true, None::<&str>)?;
+    let chat_item = MenuItem::with_id(app, "assistant", "打开聊天", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 AskPane", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -261,8 +334,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
             &show_item,
             &hide_item,
             &pet_item,
-            &quiz_item,
-            &assistant_item,
+            &chat_item,
             &settings_item,
             &quit_item,
         ],
@@ -428,5 +500,23 @@ mod tests {
             allow_window_mutation(&shutdown),
             Err(Error::Cancelled)
         ));
+    }
+
+    #[test]
+    fn theme_icons_decode_to_transparent_corner_rgba_bitmaps() {
+        for dark in [false, true] {
+            let icon = theme_icon(dark).expect("bundled theme icon");
+            assert_eq!(icon.width(), RUNTIME_ICON_SIZE);
+            assert_eq!(icon.height(), RUNTIME_ICON_SIZE);
+            let bytes = icon.rgba();
+            assert_eq!(
+                bytes.len(),
+                (RUNTIME_ICON_SIZE * RUNTIME_ICON_SIZE * 4) as usize
+            );
+            assert_eq!(bytes[3], 0, "top-left corner must stay transparent");
+            let center = (((RUNTIME_ICON_SIZE / 2) * RUNTIME_ICON_SIZE + RUNTIME_ICON_SIZE / 2) * 4)
+                as usize;
+            assert_eq!(bytes[center + 3], 255, "center pixel must stay opaque");
+        }
     }
 }
