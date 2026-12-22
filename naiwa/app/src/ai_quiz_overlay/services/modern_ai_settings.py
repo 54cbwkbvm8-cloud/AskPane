@@ -23,6 +23,8 @@ _PROMPT_LIMIT = 4096
 _SETTINGS_FILE_LIMIT = 16 * 1024
 _EDITABLE_FIELDS = {"schema_version", "model", "mode", "timeout_seconds", "system_prompt"}
 WorkMode = Literal["quiz", "global_assistant"]
+ThinkingEffort = Literal["off", "low", "medium", "high"]
+THINKING_EFFORTS: tuple[ThinkingEffort, ...] = ("off", "low", "medium", "high")
 SettingsSource = Literal["defaults", "legacy", "legacy_invalid", "saved"]
 
 
@@ -30,16 +32,25 @@ SettingsSource = Literal["defaults", "legacy", "legacy_invalid", "saved"]
 class ModernAISettings:
     schema_version: int = SETTINGS_SCHEMA
     model: str = DEFAULT_MODEL
-    mode: WorkMode = "quiz"
+    mode: WorkMode = "global_assistant"
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     system_prompt: str | None = None
     persona: PersonaConfig | None = None
     compatible_origin: str | None = None
     thinking: bool = False
+    thinking_effort: ThinkingEffort = "off"
+
+    def __post_init__(self) -> None:
+        if self.thinking_effort not in THINKING_EFFORTS:
+            raise ValueError("unsupported thinking effort")
+        if self.thinking and self.thinking_effort == "off":
+            object.__setattr__(self, "thinking_effort", "medium")
+        elif not self.thinking and self.thinking_effort != "off":
+            object.__setattr__(self, "thinking", True)
 
     @classmethod
     def parse(cls, value: object) -> "ModernAISettings":
-        if not isinstance(value, dict) or set(value) - {"persona", "thinking", "compatible_origin"} != _EDITABLE_FIELDS:
+        if not isinstance(value, dict) or set(value) - {"persona", "thinking", "thinking_effort", "compatible_origin"} != _EDITABLE_FIELDS:
             raise ValueError("invalid settings fields")
         version = value["schema_version"]
         model = value["model"]
@@ -66,10 +77,23 @@ class ModernAISettings:
                 raise ValueError("invalid persona")
             persona = PersonaConfig(**item)
         origin = validate_origin(value["compatible_origin"]) if "compatible_origin" in value else None
-        thinking = value.get("thinking", False)
-        if type(thinking) is not bool or (thinking and (origin or model not in ("deepseek-flash", "deepseek-v4-pro"))):
+        raw_thinking = value.get("thinking")
+        if raw_thinking is not None and type(raw_thinking) is not bool:
             raise ValueError("unsupported thinking mode")
-        return cls(version, model, mode, timeout, prompt, persona, origin, thinking)
+        raw_effort = value.get("thinking_effort")
+        if raw_effort is not None:
+            if not isinstance(raw_effort, str) or raw_effort not in THINKING_EFFORTS:
+                raise ValueError("unsupported thinking effort")
+            effort: ThinkingEffort = raw_effort  # type: ignore[assignment]
+            thinking = effort != "off"
+            if raw_thinking is not None and raw_thinking != thinking:
+                raise ValueError("inconsistent thinking fields")
+        else:
+            thinking = bool(raw_thinking)
+            effort = "medium" if thinking else "off"
+        if thinking and (origin or model not in ("deepseek-flash", "deepseek-v4-pro")):
+            raise ValueError("unsupported thinking mode")
+        return cls(version, model, mode, timeout, prompt, persona, origin, thinking, effort)
 
     def document(self) -> dict:
         data = asdict(self)
@@ -77,6 +101,7 @@ class ModernAISettings:
             del data["persona"]
         if not self.thinking:
             del data["thinking"]
+            del data["thinking_effort"]
         if self.compatible_origin:
             return {**data, "provider": "compatible", "origin": self.compatible_origin}
         del data["compatible_origin"]
@@ -101,6 +126,7 @@ class SettingsSnapshot:
         config = replace(self.legacy, model=self.settings.model, work_mode=self.settings.mode,
                          timeout_seconds=self.settings.timeout_seconds,
                          compatible_origin=self.settings.compatible_origin, thinking=self.settings.thinking,
+                         thinking_effort=self.settings.thinking_effort,
                          persona=self.settings.persona or self.legacy.persona)
         require_official_origin(config)
         return config

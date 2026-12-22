@@ -52,7 +52,7 @@ def apply_persona(
     original = messages[0].get("content")
     if not isinstance(original, str):
         return messages
-    system = SYSTEM_PROMPT if source == "recognition" and original == ASSISTANT_SYSTEM_PROMPT else original
+    system = original
     if persona.strength != "off":
         title, style = PERSONA_PRESETS[persona.style]
         persona_instruction = f"AskPane 风格：{title}。{style}{_STYLE_STRENGTH[persona.strength]}"
@@ -84,7 +84,7 @@ def has_solution_structure(answer: str) -> bool:
 
 
 def record_answer_structure(source: str, answer: str) -> None:
-    if source in ("quiz", "recognition") and not has_solution_structure(answer):
+    if source == "recognition" and not has_solution_structure(answer):
         from ..logging_config import log_event
 
         log_event("answer_structure_missing", error_type=source)

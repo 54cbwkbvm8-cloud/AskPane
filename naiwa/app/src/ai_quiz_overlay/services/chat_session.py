@@ -5,20 +5,13 @@ from __future__ import annotations
 import copy
 
 
-SYSTEM_PROMPT = (
-    "你是一名耐心的学习辅导助手。回答必须遵循以下顺序："
-    "1. 先说明解题思路；"
-    "2. 再按步骤推导和解释；"
-    "3. 最后明确给出最终答案。"
-    "不要跳过思路直接给答案。代码使用 Markdown 代码块；"
-    "数学公式使用可读的 LaTeX 或纯文本表示。"
+CHAT_SYSTEM_PROMPT = (
+    "你是一名简洁、自然、直接有用的通用 AI 助手。"
+    "直接针对用户的问题给出清晰、准确的回答；不要强加固定答题模板，也不要重复用户问题。"
+    "代码使用 Markdown 代码块，数学公式使用可读的 LaTeX 或纯文本表示。"
 )
-
-ASSISTANT_SYSTEM_PROMPT = (
-    "你是一名简洁、可靠的通用助手。直接回答问题，优先给出结论和可执行建议；"
-    "不要强行使用“思路—步骤—答案”的搜题格式。需要解释时保持清楚，"
-    "但不要重复用户问题。代码使用 Markdown 代码块。"
-)
+SYSTEM_PROMPT = CHAT_SYSTEM_PROMPT
+ASSISTANT_SYSTEM_PROMPT = CHAT_SYSTEM_PROMPT
 
 
 class ChatSession:
@@ -57,7 +50,7 @@ class ChatSession:
 
         clean_question = question.strip()
         if not clean_question and image_data_url:
-            clean_question = "请解答这张截图中的题目。"
+            clean_question = "请分析这张图片。"
         if not clean_question:
             raise ValueError("问题不能为空。")
 

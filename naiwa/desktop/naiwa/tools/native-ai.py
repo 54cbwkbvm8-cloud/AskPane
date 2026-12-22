@@ -192,7 +192,7 @@ def run(args):
                     capture = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(capture)
                     guards.enter_context(capture.main_guard(smoke, event, stability.chat_active, hwnd, app.pid, reader))
-                label = 'AI 服务就绪 · 待配置 API Key' if args.production or ((args.workspace or args.recover_every_round) and prepared_key is None) else 'AI 服务就绪'
+                label = '配置 AI 服务' if args.production or ((args.workspace or args.recover_every_round) and prepared_key is None) else '切换模型'
                 proof = 'status_label'
                 if args.capture_rounds or args.shortcut_rounds:
                     question = 'answer M5 合成服务就绪验证'

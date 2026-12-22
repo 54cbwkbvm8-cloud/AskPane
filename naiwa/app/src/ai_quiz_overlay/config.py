@@ -127,6 +127,7 @@ class AppConfig:
     # Runtime only. Legacy JSON never grants access to another destination.
     compatible_origin: str | None = None
     thinking: bool = False
+    thinking_effort: str = "off"
     model: str = DEFAULT_MODEL
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     window_geometry: WindowGeometry | None = None

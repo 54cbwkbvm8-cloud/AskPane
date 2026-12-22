@@ -47,7 +47,7 @@ pub struct Message {
 pub struct Start {
     id: u32,
     session: u32,
-    text: String,
+    pub(crate) text: String,
     history: Vec<Message>,
     #[serde(default, rename = "attachmentIds")]
     pub(crate) attachment_ids: Vec<u32>,
@@ -60,6 +60,8 @@ pub struct Start {
     #[cfg(windows)]
     #[serde(skip)]
     pub(crate) picture: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub(crate) memory: Option<String>,
 }
 
 impl Start {
@@ -98,6 +100,8 @@ pub struct Status {
     credential: CredentialState,
     model: String,
     mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thinking_effort: Option<String>,
     streaming: bool,
     images: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,6 +191,8 @@ pub struct SettingsInput {
     compatible_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thinking_effort: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -206,6 +212,8 @@ pub struct SettingsData {
     compatible_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thinking_effort: Option<String>,
     credential: CredentialState,
 }
 
@@ -331,6 +339,10 @@ impl AiService {
             ("ready", Some(data), None)
                 if data.model.len() <= 256
                     && matches!(data.mode.as_str(), "quiz" | "global_assistant")
+                    && data
+                        .thinking_effort
+                        .as_deref()
+                        .is_none_or(|v| matches!(v, "off" | "low" | "medium" | "high"))
                     && (1..=300).contains(&data.timeout_seconds) =>
             {
                 Ok(data)
@@ -376,6 +388,10 @@ impl AiService {
                         .system_prompt
                         .as_ref()
                         .is_some_and(|prompt| prompt.len() > 4096)
+                    || settings
+                        .thinking_effort
+                        .as_deref()
+                        .is_some_and(|v| !matches!(v, "off" | "low" | "medium" | "high"))
                 {
                     return Err(Error::BadInput.into());
                 }
@@ -435,6 +451,10 @@ impl AiService {
                         .system_prompt
                         .as_ref()
                         .is_some_and(|prompt| prompt.len() > 4096)
+                    || settings
+                        .thinking_effort
+                        .as_deref()
+                        .is_some_and(|v| !matches!(v, "off" | "low" | "medium" | "high"))
                 {
                     return Err(Error::Protocol.into());
                 }
@@ -476,6 +496,11 @@ impl AiService {
                 "v": VERSION, "kind": "start", "id": request.id, "session": request.session,
                 "text": request.text, "history": request.history,
             });
+            if let Some(memory) = request.memory.as_deref() {
+                if !memory.trim().is_empty() && memory.len() <= crate::memory::MAX_INJECT_BYTES {
+                    start["memory"] = Value::String(memory.to_owned());
+                }
+            }
             #[cfg(windows)]
             if !request.selected.is_empty() {
                 start["attachments"] =
@@ -749,6 +774,7 @@ mod tests {
             image_grant: None,
             #[cfg(windows)]
             picture: None,
+            memory: None,
         };
         for invalid in [
             json!({"kind":"chunk","seq":2,"text":"out of order"}),

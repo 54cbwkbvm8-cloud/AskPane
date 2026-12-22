@@ -13,9 +13,9 @@ from ..config import AppConfig, get_config_path
 from ..credentials import CredentialError, delete_api_key, get_api_key_path, load_api_key, save_api_key
 from ..platform_support import UnsupportedPlatformError
 from .chat_provider import ChatRequest, ProviderRequestError, ProviderUnavailableError
-from .chat_session import ASSISTANT_SYSTEM_PROMPT, SYSTEM_PROMPT
+from .chat_session import CHAT_SYSTEM_PROMPT
 from .modern_ai_settings import ModernAISettings, ModernAISettingsStore, SETTINGS_FILE_NAME, require_official_origin
-from .persona import apply_persona, record_answer_structure
+from .persona import apply_persona
 from .provider_execution import ProviderExecution
 from .provider_registry import create_chat_provider
 
@@ -25,6 +25,7 @@ from .m4_attachments import compose_attachment_prompt, parse_selected_attachment
 VERSION = 2
 FRAME_LIMIT = 256 * 1024
 TEXT_LIMIT = 2000
+MEMORY_LIMIT = 800
 HISTORY_LIMIT = 48 * 1024
 ANSWER_LIMIT = 512 * 1024
 MAX_ID = 2**32 - 1
@@ -116,8 +117,21 @@ def _history(value: object) -> bool:
     return total <= HISTORY_LIMIT
 
 
+def _memory(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    encoded = value.encode("utf-8")
+    if len(encoded) > MEMORY_LIMIT:
+        return False
+    return all(ord(ch) >= 32 or ch in "\n\r\t" for ch in value)
+
+
 def _attached_files(frame: dict) -> bool:
     fields = {"session", "text", "history"}
+    if "memory" in frame:
+        if not _memory(frame["memory"]):
+            return False
+        fields = fields | {"memory"}
     if "pictureBytes" in frame:
         return (_fields(frame, fields | {"pictureBytes"}) and
                 type(frame["pictureBytes"]) is int and 33 <= frame["pictureBytes"] <= 8 * 1024 * 1024)
@@ -285,6 +299,7 @@ class AIService:
                 "credential": "configured" if self._has_key(config.compatible_origin) else "missing",
                 "model": config.model,
                 "mode": config.work_mode,
+                "thinking_effort": config.thinking_effort,
                 "streaming": provider.capabilities.streaming,
                 **({"compatible_origin": config.compatible_origin} if config.compatible_origin else {}),
                 "images": not config.compatible_origin and provider.capabilities.images and provider.image_support_error(config.model) is None,
@@ -435,15 +450,17 @@ class AIService:
                 reply("failed", **identity, code="attachment_invalid")
                 return
             question = prompt.api_text
-        quiz = config.work_mode == "quiz"
-        system_prompt = custom_prompt if custom_prompt is not None else (SYSTEM_PROMPT if quiz else ASSISTANT_SYSTEM_PROMPT)
+        system_prompt = custom_prompt if custom_prompt is not None else CHAT_SYSTEM_PROMPT
         context = [{"role": "system", "content": system_prompt},
                    *frame["history"], {"role": "user", "content": question}]
         if picture:
             url = "data:image/png;base64," + base64.b64encode(picture).decode("ascii")
             context[-1]["content"] = [{"type": "text", "text": question},
                                       {"type": "image_url", "image_url": {"url": url}}]
-        context = apply_persona(context, config.persona, "quiz" if quiz else "assistant")
+        context = apply_persona(context, config.persona, "chat")
+        memory_block = frame.get("memory")
+        if isinstance(memory_block, str) and memory_block.strip():
+            context = [{**context[0], "content": f"{context[0]['content']}\n\n{memory_block}"}, *context[1:]]
         execution = ProviderExecution(provider, ChatRequest(config, key, context))
         if cancelled.is_set():
             execution.stop()
@@ -467,8 +484,6 @@ class AIService:
             if result.status == "completed" and not result.answer.strip():
                 reply("failed", **identity, code="invalid_response")
                 return
-            if result.status == "completed":
-                record_answer_structure("quiz" if quiz else "assistant", result.answer)
             error = {"code": result.code} if result.code else {}
             reply(result.status, **identity, **error)
 
