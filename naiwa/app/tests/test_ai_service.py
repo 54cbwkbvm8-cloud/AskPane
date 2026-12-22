@@ -273,9 +273,39 @@ class AIServiceContract(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(first["data"], {
                 "credential": "missing", "mode": "global_assistant", "model": "deepseek-v4-pro",
+                "thinking_effort": "off",
                 "streaming": True, "images": False, "timeout_seconds": 19,
             })
             unsafe = original.replace(b'"schema_version": 1', b'"base_url": "http://127.0.0.1:1", "schema_version": 1')
             path.write_bytes(unsafe)
             self.assertEqual(status()["code"], "config_error")
             self.assertEqual(path.read_bytes(), unsafe)
+
+    def test_memory_field_enforces_800_byte_budget_and_privacy(self):
+        with synthetic_http() as (url, calls, _):
+            # Over 800 UTF-8 bytes is rejected before any HTTP request
+            over_budget = "[用户长期记忆]\n- " + ("记" * 300)
+            self.assertGreater(len(over_budget.encode("utf-8")), 800)
+            child = self.service(url)
+            self.command(child, kind="start", session=2, text="问题", history=[], memory=over_budget)
+            resp = receive(child.stdout)
+            self.assertEqual((resp["kind"], resp["code"]), ("rejected", "bad_input"))
+            self.finish(child)
+            self.assertFalse(calls)
+
+            # Control char rejected
+            bad_ctrl = self.service(url)
+            self.command(bad_ctrl, kind="start", session=2, text="问题", history=[], memory="bad\x00mem")
+            resp2 = receive(bad_ctrl.stdout)
+            self.assertEqual((resp2["kind"], resp2["code"]), ("rejected", "bad_input"))
+            self.finish(bad_ctrl)
+            self.assertFalse(calls)
+
+            # Valid bounded memory injected into system prompt
+            valid_mem = "[用户长期记忆]\n- 偏好使用 Rust 与 TypeScript"
+            ok_child = self.service(url)
+            self.start(ok_child, memory=valid_mem)
+            self.assertEqual([receive(ok_child.stdout)["kind"] for _ in range(3)], ["chunk", "chunk", "completed"])
+            self.finish(ok_child)
+            self.assertEqual(len(calls), 1)
+            self.assertIn(valid_mem, calls[0]["messages"][0]["content"])

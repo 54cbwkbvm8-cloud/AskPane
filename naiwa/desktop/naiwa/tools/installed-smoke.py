@@ -57,13 +57,13 @@ def settings_flow(owned, out, result, onboarding=False):
         show('设置', '设置分类', 'appearance')
     show('语音', '检测设备与模型', 'voice')
     show('检测设备与模型', '模型缺失或校验失败', 'voice-result')
-    show('工作模式', '人设强度', 'mode')
+    show('对话与人设', '人设强度', 'mode')
     if globals().get('PUBLIC_EDITION', False):
-        show('桌宠', '未包含桌宠组件', 'edition')
-        assert not ui.point('启动桌宠', owned(), exists=True)
+        show('桌宠', '启动桌宠', 'edition')
+        assert ui.point('切换显隐', owned(), exists=True)
         show('个性化', '选择助手头像', 'personal')
         show('快捷键', '显示或隐藏窗口', 'shortcuts')
-        show('关于', 'v1.1.0-rc.1', 'about')
+        show('关于', 'v1.1.0-rc.4', 'about')
         result['public_edition'] = True
         return
     show('桌宠', '启动桌宠', None)
@@ -131,7 +131,7 @@ def persistence_flow(owned, local, out, result, restart):
         if not ui.point('浅色', owned(), select=True):
             raise AssertionError('Light theme not selectable')
         ui.wait_for(light, 'Theme not saved')
-        invoke('工作模式')
+        invoke('对话与人设')
         ui.wait_for(lambda: ui.point('人设强度', owned(), exists=True), 'No persona')
         ui.wait_for(lambda: rendered(owned(), out / 'persona.png'), 'No persona frame')
     invoke('隐私与安全')
@@ -184,6 +184,11 @@ def pet_chat(owned, out, result, calls):
         return found
 
     result['trusted_pet'] = True
+    for visible in (False, True):
+        assert ui.point('切换显隐', owned(), invoke=True)
+        ui.wait_for(lambda: bool(user.IsWindowVisible(pet_owned())) == visible, 'Pet visibility')
+        ui.wait_for(lambda: ui.point('切换显隐', owned(), clickable=True), 'Toggle pending')
+    result['pet_hide_restore'] = True
     prior = set(windows())
     # No desktop pointer input. The verified WinForms HWND handles its own menu.
     assert user.PostMessageW(pet_owned(), 0x204, 2, 0x00100010)
@@ -224,7 +229,7 @@ def study_flow(owned, out, result, calls, pid):
         ui.wait_for(lambda: ui.point(name, owned(), clickable=True), 'Missing test control: ' + name)
         assert ui.point(name, owned(), invoke=True), name
 
-    ui.wait_for(lambda: ui.point('AI 服务就绪', owned(), exists=True), 'No fixture service')
+    ui.wait_for(lambda: ui.point('切换模型', owned(), exists=True) and not ui.point('配置 AI 服务', owned(), exists=True), 'No fixture service')
     press('屏幕截图')
     press('全屏截图')
     ui.wait_for(lambda: ui.point('全屏截图', owned(), selected=True), 'Screen not selected')
@@ -260,7 +265,7 @@ def loopback_chat(owned, out, result, calls):
     def present(name):
         return ui.point(name, owned(), exists=True)
 
-    ui.wait_for(lambda: present("AI 服务就绪"), "No fixture health response")
+    ui.wait_for(lambda: present("切换模型") and not present("配置 AI 服务"), "No fixture health response")
     questions = ["合成验证：请回答一个问题", "请结合上一条继续回答"]
     for index, text in enumerate(questions, 1):
         # UIA can see the editor before the new document is ready for input.

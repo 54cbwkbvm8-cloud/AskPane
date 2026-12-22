@@ -30,3 +30,19 @@ it('only applies the saved settings after a successful write', async () => {
   expect(mock.invoke).toHaveBeenLastCalledWith('chat_personalization', { action: { kind: 'save', style: saved.style } })
   expect(change).toHaveBeenCalledWith(saved)
 })
+
+it('normalizes blur and dim slider fill positions across endpoints and midpoint', () => {
+  render(<PersonalSettings saved={null} onChange={vi.fn()} />)
+  const blur = screen.getByRole<HTMLInputElement>('slider', { name: '背景模糊' })
+  for (const [value, percent] of [[0, '0%'], [12, '50%'], [24, '100%']] as const) {
+    fireEvent.change(blur, { target: { value: String(value) } })
+    expect(blur.style.getPropertyValue('--fill')).toBe(percent)
+    expect(screen.getByText(`${value} px`)).toBeTruthy()
+  }
+  const dim = screen.getByRole<HTMLInputElement>('slider', { name: '背景遮罩' })
+  for (const [value, percent] of [[0, '0%'], [50, '50%'], [100, '100%']] as const) {
+    fireEvent.change(dim, { target: { value: String(value) } })
+    expect(dim.style.getPropertyValue('--fill')).toBe(percent)
+    expect(screen.getByText(`${value}%`)).toBeTruthy()
+  }
+})

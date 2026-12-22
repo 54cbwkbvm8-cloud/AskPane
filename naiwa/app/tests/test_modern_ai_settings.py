@@ -21,7 +21,7 @@ from ai_quiz_overlay.services.chat_session import SYSTEM_PROMPT
 from test_ai_service import ROOT, pack, receive
 
 
-DEFAULTS = {"schema_version": 1, "model": "deepseek-flash", "mode": "quiz",
+DEFAULTS = {"schema_version": 1, "model": "deepseek-flash", "mode": "global_assistant",
             "timeout_seconds": 60, "system_prompt": None}
 OFFICIAL = "https://api.deepseek.com"
 FAKE_KEY = "synthetic-credential-0000"
@@ -257,6 +257,82 @@ class ModernSettingsContract(unittest.TestCase):
             self.assertTrue(sent["messages"][0]["content"].startswith(leading))
             self.assertIn("AskPane 风格", sent["messages"][0]["content"])
             self.assertEqual(sent["messages"][1], {"role": "user", "content": "合成问题"})
+
+    def test_thinking_effort_roundtrip_and_legacy_boolean_compatibility(self):
+        service = self.service()
+        # Legacy modern-ai-settings.json containing only boolean thinking=True -> reads as medium
+        legacy_doc = {**DEFAULTS, "mode": "quiz", "thinking": True, "provider": "deepseek", "origin": OFFICIAL}
+        self.settings_path.write_text(json.dumps(legacy_doc), encoding="utf-8")
+        loaded = self.wire(service, "settings_get")
+        self.assertEqual(loaded["kind"], "settings")
+        self.assertEqual(loaded["data"]["mode"], "quiz")
+        self.assertTrue(loaded["data"]["thinking"])
+        self.assertEqual(loaded["data"]["thinking_effort"], "medium")
+        self.assertEqual(self.wire(service, "health")["data"]["thinking_effort"], "medium")
+
+        # Update to high effort -> persists both thinking=True and thinking_effort="high"
+        high_settings = {**DEFAULTS, "thinking": True, "thinking_effort": "high"}
+        updated = self.wire(service, "settings_update", settings=high_settings)
+        self.assertEqual(updated["kind"], "settings")
+        self.assertEqual(updated["data"]["thinking_effort"], "high")
+        self.assertTrue(updated["data"]["thinking"])
+
+        # Update to off -> omits thinking & thinking_effort in canonical document
+        off_settings = {**DEFAULTS, "thinking": False, "thinking_effort": "off"}
+        cleared = self.wire(service, "settings_update", settings=off_settings)
+        self.assertEqual(cleared["kind"], "settings")
+        self.assertNotIn("thinking", cleared["data"])
+        self.assertNotIn("thinking_effort", cleared["data"])
+        self.assertEqual(self.wire(service, "health")["data"]["thinking_effort"], "off")
+
+        # Invalid or inconsistent effort is rejected
+        for bad in (
+            {**DEFAULTS, "thinking_effort": "ultra"},
+            {**DEFAULTS, "thinking": False, "thinking_effort": "low"},
+            {**DEFAULTS, "thinking": True, "thinking_effort": "off"},
+        ):
+            self.assertEqual(self.wire(service, "settings_update", settings=bad)["code"], "bad_input")
+
+    def test_legacy_quiz_mode_executes_with_general_chat_prompt_and_deepseek_thinking_mapping(self):
+        service = self.service()
+        calls = []
+
+        def handle(request):
+            calls.append(json.loads(request.content))
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"好的"}}]}\n\ndata: [DONE]\n\n')
+
+        def send_once(memory=None):
+            payload = {"v": 2, "id": 5, "kind": "start", "session": 9, "text": "帮我总结一下", "history": []}
+            if memory is not None:
+                payload["memory"] = memory
+            command = pack(payload)
+            done = Event()
+
+            class LiveInput(BytesIO):
+                def read(self, size=-1):
+                    if self.tell() == len(command):
+                        done.wait(3)
+                    return super().read(size)
+
+            output = BytesIO()
+            try:
+                self.assertEqual(service.serve(LiveInput(command), output), 0)
+            finally:
+                done.set()
+            return output.getvalue()
+
+        with self.provider_transport(handle):
+            self.wire(service, "settings_update", settings={**DEFAULTS, "mode": "quiz", "thinking_effort": "high"})
+            send_once(memory="[用户长期记忆]\n- 用户偏好中文简洁回答")
+            self.wire(service, "settings_update", settings={**DEFAULTS, "mode": "global_assistant", "thinking_effort": "off"})
+            send_once()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["thinking"], {"type": "enabled"})
+        self.assertNotIn("thinking_effort", calls[0])
+        self.assertNotIn("解题思路", calls[0]["messages"][0]["content"])
+        self.assertIn("[用户长期记忆]\n- 用户偏好中文简洁回答", calls[0]["messages"][0]["content"])
+        self.assertEqual(calls[1]["thinking"], {"type": "disabled"})
+        self.assertNotIn("[用户长期记忆]", calls[1]["messages"][0]["content"])
 
 
 if __name__ == "__main__":

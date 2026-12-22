@@ -125,7 +125,7 @@ try {
     assert.deepEqual(errors, [])
     console.log('PASS actual Chromium frame captures for page, theme, editor and sidebar')
   } else if (mode === '--settings-matrix') {
-    const categories = ['通用', '外观', 'AI 模型', '工作模式', '快捷键', '语音', '桌宠', '个性化', '隐私与安全', '关于']
+    const categories = ['通用', '外观', 'AI 模型', '对话与人设', '记忆', '快捷键', '语音', '桌宠', '个性化', '隐私与安全', '关于']
     for (const [width, layout] of [[1120, 'wide'], [490, 'narrow']]) {
       await size(width, 700)
       for (const [theme, option] of [['light', '浅色'], ['dark', '深色']]) {
@@ -147,7 +147,7 @@ try {
       }
     }
     assert.deepEqual(errors, [])
-    console.log('PASS 40 browser setting views across both widths and themes')
+    console.log('PASS 44 browser setting views across both widths and themes')
   } else {
     await size(1120, 780)
     await navigate('?theme=light')
@@ -180,7 +180,7 @@ try {
 
     await click('设置')
     await wait(() => run('!!document.querySelector(".settings-nav")'), 'settings category navigation')
-    for (const category of ['通用', '外观', 'AI 模型', '工作模式', '快捷键', '语音', '桌宠', '个性化', '隐私与安全', '关于']) {
+    for (const category of ['通用', '外观', 'AI 模型', '对话与人设', '记忆', '快捷键', '语音', '桌宠', '个性化', '隐私与安全', '关于']) {
       await click(category)
       await wait(() => run(`document.querySelector('.settings-heading h1')?.textContent===${JSON.stringify(category)}`), category)
       await capture(`browser-settings-${category}.png`)
@@ -202,7 +202,7 @@ try {
     await run('document.querySelector(".gallery").scrollTop=document.querySelector(".gallery").scrollHeight')
     await capture('browser-gallery-attachments.png')
     assert.ok(await run('!!document.querySelector(".attachment-chip")'))
-    console.log('PASS 10 settings categories, gallery, modal focus, menu, tooltip and attachments')
+    console.log('PASS 11 settings categories, gallery, modal focus, menu, tooltip and attachments')
 
     await click('当前对话')
     await wait(() => run('!!document.querySelector(".chat-pane textarea")'), 'chat editor')
@@ -259,7 +259,7 @@ try {
     await run('document.querySelector("input[aria-label=会话标题]").select()')
     await cdp('Input.insertText', { text: '合成改名' })
     await click('保存标题')
-    await wait(() => run('document.querySelector(".chat-header h1")?.textContent==="合成改名"'), 'renamed current conversation')
+    await wait(() => run('document.querySelector(".title h1")?.textContent==="合成改名"'), 'renamed current conversation')
     await run('document.querySelector("input[aria-label=搜索会话]").focus()')
     await cdp('Input.insertText', { text: '合成改名' })
     await wait(() => run('document.querySelectorAll(".conversation-nav").length===1'), 'search filters other session')

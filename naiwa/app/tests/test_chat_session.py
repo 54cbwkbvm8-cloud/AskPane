@@ -23,8 +23,10 @@ class ChatSessionTests(unittest.TestCase):
             messages[0]["content"],
             ASSISTANT_SYSTEM_PROMPT,
         )
-        self.assertIn("直接回答", messages[0]["content"])
+        self.assertEqual(SYSTEM_PROMPT, ASSISTANT_SYSTEM_PROMPT)
+        self.assertIn("直接", messages[0]["content"])
         self.assertNotIn("回答必须遵循以下顺序", messages[0]["content"])
+        self.assertNotIn("解题思路", messages[0]["content"])
 
     def test_completed_turns_are_included_in_next_request(self) -> None:
         session = ChatSession()

@@ -21,7 +21,11 @@ it('starts a native pick and saves only the token plus square crop coordinates',
   expect(await screen.findByRole('dialog', { name: '裁剪头像' })).toBeTruthy()
   expect(mock.invoke).toHaveBeenNthCalledWith(1, 'profile_avatar', { request: { kind: 'pick' } })
 
-  fireEvent.change(screen.getByRole('slider', { name: '缩放' }), { target: { value: '200' } })
+  const zoom = screen.getByRole<HTMLInputElement>('slider', { name: '缩放' })
+  expect(zoom.style.getPropertyValue('--fill')).toBe('0%')
+  fireEvent.change(zoom, { target: { value: '250' } })
+  expect(zoom.style.getPropertyValue('--fill')).toBe('50%')
+  fireEvent.change(zoom, { target: { value: '200' } })
   fireEvent.change(screen.getByRole('slider', { name: '水平位置' }), { target: { value: '25' } })
   fireEvent.click(screen.getByRole('button', { name: '保存头像' }))
 

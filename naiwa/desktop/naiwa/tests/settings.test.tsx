@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { configureAi, saveAiKey, type AiSettings } from '../src/desktop/api'
+import { configureAi, manageShortcuts, saveWindowOpacity, saveAiKey, type AiSettings } from '../src/desktop/api'
 import { Settings } from '../src/pages/settings'
 
 vi.mock('@tauri-apps/api/core', async original => ({
@@ -11,7 +11,13 @@ vi.mock('@tauri-apps/api/core', async original => ({
 
 vi.mock('../src/desktop/api', async importOriginal => {
   const api = await importOriginal<typeof import('../src/desktop/api')>()
-  return { ...api, native: true, configureAi: vi.fn(), saveAiKey: vi.fn(), getWindowOptions: vi.fn().mockResolvedValue({}) }
+  return {
+    ...api, native: true, configureAi: vi.fn(), saveAiKey: vi.fn(), saveWindowOpacity: vi.fn(), manageShortcuts: vi.fn(),
+    getWindowOptions: vi.fn().mockResolvedValue({
+      topmost: true, passive: false, compact: false, close_to_tray: true, restore_position: true,
+      opacity: 80, hotkey: true, configuration_error: false,
+    }),
+  }
 })
 
 const ai: AiSettings = {
@@ -64,7 +70,7 @@ it('saves an edited model and tests only after the user confirms the disclosed r
   fireEvent.click(screen.getByRole('button', { name: '保存 AI 设置' }))
   await waitFor(() => expect(onKeySaved).toHaveBeenCalledOnce())
   expect(configure).toHaveBeenCalledWith({ kind: 'update', settings: {
-    schema_version: 1, model: 'deepseek-v4-pro', mode: 'quiz', timeout_seconds: 60, system_prompt: null,
+    schema_version: 1, model: 'deepseek-v4-pro', mode: 'global_assistant', timeout_seconds: 60, system_prompt: null,
   } })
 
   const test = screen.getByRole('button', { name: '测试连接' })
@@ -100,15 +106,15 @@ it('clears entered credentials immediately and requires confirmation before dele
   expect(onKeySaved).toHaveBeenLastCalledWith('missing')
 })
 
-it('saves a mode change and restores the defaults only after confirmation', async () => {
+it('saves chat persona/prompt changes and restores the defaults only after confirmation', async () => {
   const configure = vi.mocked(configureAi)
   configure.mockImplementation(async action => action.kind === 'update' ? { ...ai, ...action.settings } : ai)
   setup()
-  fireEvent.click(screen.getByRole('button', { name: '工作模式' }))
-  const mode = await screen.findByRole<HTMLSelectElement>('combobox', { name: '工作模式' })
-  fireEvent.change(mode, { target: { value: 'global_assistant' } })
+  fireEvent.click(screen.getByRole('button', { name: '对话与人设' }))
+  expect(await screen.findByText('聊天模式')).toBeTruthy()
   const prompt = '  合成提示词\n原样保存  '
-  fireEvent.change(screen.getByRole('textbox', { name: '系统提示词' }), { target: { value: prompt } })
+  const promptField = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '系统提示词' })
+  fireEvent.change(promptField, { target: { value: prompt } })
   fireEvent.click(screen.getByRole('button', { name: '保存 AI 设置' }))
   await screen.findByText('AI 设置已保存。')
   expect(configure).toHaveBeenCalledWith({ kind: 'update', settings: {
@@ -119,7 +125,7 @@ it('saves a mode change and restores the defaults only after confirmation', asyn
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认恢复' }))
   await screen.findByText('已恢复默认 AI 设置。')
   expect(configure).toHaveBeenCalledWith({ kind: 'reset' })
-  expect(mode.value).toBe('quiz')
+  expect(promptField.value).toBe('')
 })
 
 it.each([false, true])('changes history consent only after confirmation (enabled=%s)', async historyEnabled => {
@@ -180,9 +186,48 @@ it('discards unsaved credentials before changing destinations and disables testi
   expect(field.disabled).toBe(true)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '测试连接' }).disabled).toBe(true)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '删除 Key' }).disabled).toBe(true)
-  expect(screen.getByRole<HTMLButtonElement>('switch', { name: '深度思考' }).disabled).toBe(true)
+  const thinkingGroup = screen.getByRole('radiogroup', { name: '思考强度' })
+  expect(within(thinkingGroup).getAllByRole<HTMLButtonElement>('radio').every(radio => radio.disabled)).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '保存 AI 设置' }))
   await waitFor(() => expect(configure).toHaveBeenCalledWith({ kind: 'update',
     settings: expect.objectContaining({ compatible_origin: 'https://compatible.example.org/v1' }) }))
   expect(saveAiKey).not.toHaveBeenCalled()
+})
+
+it('normalizes the opacity track and rolls the draft back on save failure', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce('disabled')
+  setup()
+  fireEvent.click(screen.getByRole('button', { name: '通用' }))
+  await screen.findByText(/背景 80%/)
+  const track = screen.getByRole('slider', { name: '窗口不透明度' })
+  for (const [value, percent] of [[20, 0], [60, 50], [100, 100]]) {
+    fireEvent.change(track, { target: { value: String(value) } })
+    expect(track.style.getPropertyValue('--fill')).toBe(percent + '%')
+    expect(screen.getByText(new RegExp('背景 ' + value + '%'))).toBeTruthy()
+  }
+  vi.mocked(saveWindowOpacity).mockRejectedValueOnce('io')
+  fireEvent.click(screen.getByRole('button', { name: '应用透明度' }))
+  await screen.findByText(/背景 80%/)
+  expect((track as HTMLInputElement).value).toBe('80')
+  expect(track.style.getPropertyValue('--fill')).toBe('75%')
+})
+
+it('places shortcut footer actions in order and keeps status notice outside the card', async () => {
+  const snapshot = {
+    revision: 1,
+    configured: { visibility: 'Ctrl+Alt+F10', pet: 'Ctrl+Alt+B' },
+    effective: { 'Ctrl+Alt+F10': 'visibility' as const, 'Ctrl+Alt+B': 'pet' as const },
+    problem: null,
+  }
+  vi.mocked(manageShortcuts).mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, revision: 2 })
+  setup()
+  fireEvent.click(screen.getByRole('button', { name: '快捷键' }))
+  await screen.findByRole('textbox', { name: '显示或隐藏桌宠键位' })
+  const footer = document.querySelector('footer.settings-footer')
+  expect(footer).toBeTruthy()
+  const buttons = Array.from(footer?.querySelectorAll('button') ?? []).map(button => button.textContent)
+  expect(buttons).toEqual(['恢复默认键位', '保存快捷键'])
+  fireEvent.click(screen.getByRole('button', { name: '保存快捷键' }))
+  const notice = await screen.findByText('快捷键已保存并在 Windows 生效。')
+  expect(notice.closest('.settings-group')).toBeNull()
 })
