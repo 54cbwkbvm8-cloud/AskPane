@@ -60,6 +60,11 @@ internal static class Guard {
             if (upgrade && known.ContainsKey(name)) Require(File.Exists(file));
         }
         if (!upgrade) return;
+        // A partial or foreign installation must never be treated as RC.1.
+        foreach (string name in known.Keys) {
+            string file=Safe(root,name);
+            Require(File.Exists(file) && known[name].Contains(Hash(file)));
+        }
         Directory.CreateDirectory(backup);
         foreach (string name in known.Keys) {
             string src=Safe(root,name);
@@ -77,7 +82,7 @@ internal static class Guard {
                 string path=Safe(root,item.Key);
                 Require(File.Exists(path));
                 if(item.Key=="AskPane.exe")
-                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion.StartsWith("1.1.0"));
+                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion=="1.1.0-rc.4");
                 else Require(Hash(path)==item.Value);
             }
             if (!Directory.Exists(backup)) return;
@@ -114,13 +119,28 @@ internal static class Guard {
         }
         foreach (string d in dirs.OrderByDescending(x=>x.Length)) Directory.Delete(d,false);
     }
-    static int Main(string[] args) {
+        static void LoadKnown() {
+            string probe=Safe(backup,"AskPane.exe");
+            if (!File.Exists(probe)) probe=Safe(root,"AskPane.exe");
+            string current=File.Exists(probe) ? Hash(probe) : null;
+            foreach (var name in new[]{"known","known_rc2","known_rc3"}) {
+                if (Assembly.GetExecutingAssembly().GetManifestResourceStream(name)==null) continue;
+                var candidate=new Dictionary<string,string[]>();
+                Load(name,(n,h)=>candidate.Add(n,h.Split(',')));
+                if (current!=null && candidate.ContainsKey("AskPane.exe") && candidate["AskPane.exe"].Contains(current)) {
+                    foreach (var kv in candidate) known.Add(kv.Key,kv.Value);
+                    return;
+                }
+            }
+            Load("known",(n,h)=>known.Add(n,h.Split(',')));
+        }
+        static int Main(string[] args) {
         try {
             Require(args.Length==2);
             root=Path.GetFullPath(args[1]).TrimEnd('\\');
             Require(root.Length>3 && !root.StartsWith("\\") && Directory.Exists(root));
             backup=Safe(root,".naiwa-upgrade-1.1.0");
-            Load("known",(n,h)=>known.Add(n,h.Split(',')));
+            LoadKnown();
             Load("release",(n,h)=>release.Add(n,h));
             if(args[0]=="prepare") Prepare();
             else if(args[0]=="commit") Finish(false);
