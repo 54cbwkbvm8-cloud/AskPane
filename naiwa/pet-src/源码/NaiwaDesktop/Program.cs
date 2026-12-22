@@ -229,6 +229,6 @@ internal static class Program
 		catch
 		{
 		}
-		MessageBox.Show("奶蛙暂时没能启动。请将程序、素材.nwp 和原版笑声.wav 放在同一个文件夹。\n\n" + e.Message, "奶蛙桌宠", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+		MessageBox.Show("奶蛙暂时没能启动。请检查安装目录中的桌宠程序和动画素材是否完整。\n\n" + e.Message, "奶蛙桌宠", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
 	}
 }

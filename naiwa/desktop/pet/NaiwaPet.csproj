@@ -17,9 +17,10 @@
   <ItemGroup>
     <Compile Include="../../pet-src/源码/NaiwaDesktop/**/*.cs" />
     <Compile Condition="'$(NaiwaBundledPet)'=='true'" Remove="../../pet-src/源码/NaiwaDesktop/Tests.cs;../../pet-src/源码/NaiwaDesktop/BridgeSelfTest.cs" />
-    <Content Include="$(PetAssets)/*.nwp;$(PetAssets)/*.wav;$(PetAssets)/dance.mp3;$(PetAssets)/LICENSE" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PetAssets)/*.nwp;$(PetAssets)/LICENSE" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Condition="'$(NaiwaBundledPet)'!='true'" Include="$(PetAssets)/*.wav;$(PetAssets)/dance.mp3" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="RequireArt" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(PetAssets)/素材.nwp') Or !Exists('$(PetAssets)/drag.nwp') Or !Exists('$(PetAssets)/idle_gif.nwp') Or !Exists('$(PetAssets)/dance.mp3')" Text="Set PetAssets to the verified full pet resource directory." />
+    <Error Condition="!Exists('$(PetAssets)/素材.nwp') Or !Exists('$(PetAssets)/drag.nwp') Or !Exists('$(PetAssets)/idle_gif.nwp') Or ('$(NaiwaBundledPet)'!='true' And !Exists('$(PetAssets)/dance.mp3'))" Text="Set PetAssets to the verified full pet resource directory." />
   </Target>
 </Project>

@@ -49,12 +49,15 @@ def inspect(path: Path) -> str:
         raise ValueError(f'Unexpected PE {path.name} {machine:04x}/{magic:04x}')
 
 
-def check_pet_assets(rows):
+def check_pet_assets(rows, *, silent=False):
     # The modern user guide replaces the legacy feedback leaflet. All actual
     # animation/audio resources and the pet copyright notice stay byte-identical.
     manifest = Path(__file__).resolve().parents[3] / 'app/build/pet-assets.json'
     required = json.loads(manifest.read_text(encoding='utf-8'))
     required.pop('使用说明.txt', None)
+    if silent:
+        required = {name: digest for name, digest in required.items()
+                    if name == 'LICENSE' or name.endswith('.nwp')}
     assets = {r['file'].removeprefix('sidecars/pet/'): r['sha256'] for r in rows
               if r['file'].startswith('sidecars/pet/') and
               (r['file'].lower().endswith(('.nwp', '.mp3', '.wav')) or r['file'] == 'sidecars/pet/LICENSE')}
@@ -65,7 +68,7 @@ def check_pet_assets(rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--public-notices', type=Path,
-                        help='Stage the public edition without pet media, ASIO or VC runtime')
+                        help='Stage the public edition with verified animation, without audio, ASIO or VC runtime')
     for name in ('main', 'python', 'pet', 'dest'):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
@@ -84,7 +87,7 @@ def main():
             if file.is_file() and file.suffix not in {'.md', '.txt', '.crate', '.gz'}:
                 raise ValueError('Unexpected license payload')
         shutil.copytree(notices, args.dest / 'sidecars/notices')
-    for component in (('python',) if public else ('python', 'pet')):
+    for component in ('python', 'pet'):
         source = getattr(args, component)
         for path in source.rglob('*'):
             if (path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -102,13 +105,22 @@ def main():
                 continue
             if path.name in EXCLUDED or path.suffix.lower() in {'.h', '.lib'}:
                 continue
+            if public and component == 'pet':
+                rel = path.relative_to(source)
+                satellite = (len(rel.parts) == 2 and rel.parent.name in
+                             {'cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru',
+                              'tr', 'zh-Hans', 'zh-Hant'} and rel.name.endswith('.resources.dll'))
+                if (not satellite and (len(rel.parts) != 1 or
+                        (rel.name != 'LICENSE' and rel.suffix.lower() not in {'.dll', '.nwp'}
+                         and rel.name not in {'奶蛙桌宠.exe', 'createdump.exe', '奶蛙桌宠.deps.json',
+                                             '奶蛙桌宠.runtimeconfig.json'}))):
+                    raise ValueError('Unexpected pet payload: ' + rel.name)
             target = args.dest / 'sidecars' / component / path.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
     required = ['python/naiwa-ai.exe', 'python/naiwa-attachment-worker.exe', 'python/THIRD_PARTY_NOTICES.txt']
-    if not public:
-        required.extend(['pet/奶蛙桌宠.exe', 'pet/奶蛙桌宠.dll', 'pet/素材.nwp', 'pet/coreclr.dll'])
-    else:
+    required.extend(['pet/奶蛙桌宠.exe', 'pet/奶蛙桌宠.dll', 'pet/素材.nwp', 'pet/coreclr.dll'])
+    if public:
         required.append('python/_internal/_sounddevice_data/portaudio-binaries/libportaudio64bit.dll')
     for name in required:
         if not (args.dest / 'sidecars' / name).is_file():
@@ -123,11 +135,10 @@ def main():
     if public:
         for row in rows:
             name = row['file'].lower()
-            if ('sidecars/pet/' in name or 'asio.dll' in name or 'vcruntime' in name
-                    or name.endswith(('.mp3', '.wav', '.nwp', '.sqlite3', '.onnx', '.pfx', '.key'))):
+            if ('asio.dll' in name or 'vcruntime' in name
+                    or name.endswith(('.mp3', '.wav', '.sqlite3', '.onnx', '.pfx', '.key'))):
                 raise ValueError('Non-public entry: ' + name)
-    else:
-        check_pet_assets(rows)
+    check_pet_assets(rows, silent=public)
     args.dest.with_suffix('.manifest.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(dict(files=len(rows), amd64=sum(r['architecture']=='amd64' for r in rows),
                           managed=sum(r['architecture']=='managed_anycpu' for r in rows), bytes=sum(r['bytes'] for r in rows))))

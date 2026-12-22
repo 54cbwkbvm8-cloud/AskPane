@@ -564,6 +564,8 @@ internal sealed class PetWindow : Form, IPetHost
 			});
 		}
 		toolStripMenuItem.DropDownItems.Add(volumeItem);
+		// A silent distribution must not offer a volume control or change stored preferences.
+		soundItem.Available = volumeItem.Available = File.Exists(assets.AudioPath) || File.Exists(DanceAudio) || File.Exists(CryAudio);
 		toolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
 		autoRunItem = new ToolStripMenuItem("开机自启动", null, (object param0, EventArgs param1) =>
 		{
@@ -961,6 +963,7 @@ internal sealed class PetWindow : Form, IPetHost
 
 	private dynamic EnsureLaughPlayer()
 	{
+		if (!File.Exists(assets.AudioPath)) return null;
 		if (laughSound != null)
 		{
 			return laughSound;
@@ -1036,6 +1039,7 @@ internal sealed class PetWindow : Form, IPetHost
 
 	internal static void LogAudio(string msg)
 	{
+		if (!File.Exists(DanceAudio)) return;
 		try
 		{
 			File.AppendAllText(Path.Combine(Settings.Folder, "audio.log"), DateTime.Now.ToString("s") + " " + msg + Environment.NewLine);
@@ -1152,7 +1156,7 @@ internal sealed class PetWindow : Form, IPetHost
 		{
 			return false;
 		}
-		if (settings.Sound && !testing)
+		if (settings.Sound && !testing && File.Exists(assets.AudioPath))
 		{
 			dynamic val = EnsureLaughPlayer();
 			if (val != null)

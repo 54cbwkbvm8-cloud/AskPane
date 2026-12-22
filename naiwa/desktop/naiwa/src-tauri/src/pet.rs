@@ -122,9 +122,6 @@ pub(crate) async fn pet_demo(
     if guard.is_none() {
         match action {
             Action::Status => return Ok(Status::disconnected()),
-            Action::Start if !cfg!(any(test, feature = "private-pet")) => {
-                return Err(Error::Exited)
-            }
             Action::Start => {
                 let path = bundled(&["sidecars", "pet", "奶蛙桌宠.exe"])?;
                 *guard = Some(Session::launch(&path).await?);
@@ -211,6 +208,22 @@ impl Pet {
         let Some(session) = guard.as_mut() else {
             return;
         };
+        if heartbeat && session.connection.is_none() {
+            if matches!(session.child.try_wait(), Ok(Some(_))) {
+                *guard = None;
+                let _ = app.emit("naiwa-pet-state-changed", ());
+                return;
+            }
+            // Reconnect only to our child, repeating PID, SID and token checks.
+            if !matches!(
+                tokio::time::timeout(CALL_TIMEOUT, session.connect()).await,
+                Ok(Ok(()))
+            ) {
+                session.connection = None;
+                return;
+            }
+            let _ = app.emit("naiwa-pet-state-changed", ());
+        }
         // Read only when the pipe has data or the original heartbeat is due.
         if let Some(pipe) = session.connection.as_ref() {
             let ready = heartbeat
