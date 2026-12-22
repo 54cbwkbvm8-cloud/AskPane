@@ -1,5 +1,21 @@
 # AskPane · Windows x64
 
+## v1.1.0-rc.4 · 2026-12-22
+
+**状态：本地候选版验收完成，RC.4 未签名测试版；公开发行状态见 [Releases](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.4)。**
+
+- 本地开发基线为 `8733c8c`；公开仓库采用现有 `main` 的选择性集成，不导入私有历史。
+- RC.4：三联选择器、四档思考强度、双语即时切换、四个工作区模块预览、跨对话本机记忆及十尺寸静态图标；保留 RC.2 静音桌宠和 RC.3 主题联动。
+- 交付报告：前端 TypeScript/ESLint 无错误警告、Vitest 67/67、Python 49/49、AMD64 Rust 50/50、桌宠分发 2/2。全新及 RC.1/RC.2/RC.3 升级全部通过；Windows 11 ARM64、200% DPI UI 与记忆回环 PASS。单次注入 85 字节、关闭后 0 字节。
+- 原始安装包：229,749,519 B，SHA-256 `de34629baefc8786327d180171ee74e1e712fb92898f1783cfa350e495f23f68`；没有重新构建。
+- 本次公开整理仅在独立检出中准备文档、源码与经核验的素材；原始交付物及回滚标签保留。以实际远程验收作为发布完成标准。
+- 未验证：物理 AMD64、混合 DPI、真实麦克风、真实付费 API 与签名；多服务商、电脑执行以及四大模块持久化后端仍为预览。
+
+
+---
+
+# AskPane · Windows x64
+
 当前发布候选版为 1.1.0-rc.1。请使用[公开版构建入口](../README.md)和[发行记录](../../CHANGELOG.md)。下方为迁移过程存档。历史桌宠媒体、原生测试机器的操作脚本和部分测试结果不随当前公开源码提供。
 
 # 融合项目进度
@@ -120,7 +136,7 @@
 日志保留在 `docs/baseline/p3/suite-radius2/baseline{,2}/`。
 
 运行入口：`tools/vm/run_all_tests.ps1`（构建 → 复制 exe → Python → `--self-test` → `--bridge-self-test` → `SUMMARY.txt`）。
-同步入口：`tools/vm/sync-all.ps1`（Mac 工作树 → 虚拟机 `C:\Users\LOCAL_USER\work\merged`）。
+同步入口：`tools/vm/sync-all.ps1`（Mac 工作树 → 虚拟机 `<Windows 工作目录>`）。
 
 说明：本次 Python 套件中两个 `test_pet_token_stdin` 用例**实际运行**（exe 在测试前已复制到
 `pet-src\奶蛙桌宠.exe`），不再跳过。此前 P2a 日志的 2 个 skip 是“先跑测试后构建”的顺序造成的。
@@ -417,7 +433,7 @@
 - 子进程 `MemoryError` 与工作集兜底统一为 `memory` 结果码；界面统一显示
   “内存不足”。`test_attachment_worker` 断言两条路径均为 memory。
 - `test_chat_provider` 锁定请求体 `thinking={"type":"disabled"}`、`stream=True`。
-- 预览包：`~/Desktop/奶蛙预览-2026-11-22.zip`（27 个文件，含 README 对照），
+- 预览包：`<历史预览包，未公开>`（27 个文件，含 README 对照），
   仓库内说明 `docs/baseline/p4/preview-2026-11-22/README.md`。
 - 全量见 `docs/baseline/p4/attachment-cost/suite/SUMMARY.txt`。
 
@@ -447,8 +463,8 @@
 ## 第 2 批预览包与当前状态（2026-11-22）
 
 - 桌面预览包：
-  - `~/Desktop/奶蛙预览-2026-11-22.zip`（前四步，27 个文件）
-  - `~/Desktop/奶蛙预览-2026-11-22-第2批.zip`（界面统一 + 附件费用/DeepSeek 事实）
+  - `<历史预览包，未公开>`（前四步，27 个文件）
+  - `<历史预览包，未公开>`（界面统一 + 附件费用/DeepSeek 事实）
   - 仓库说明：`docs/baseline/p4/preview-2026-11-22/README.md`、
     `docs/baseline/p4/preview-2026-11-22-batch2/README.md`
 - 已完成：C# 气泡事件监听/动作/主题重发/重连；旧界面去玻璃与新 QSS
@@ -488,7 +504,7 @@
 
 ## 第 3 批预览包与第 1 步收尾（2026-11-22）
 
-- 桌面预览包：`~/Desktop/奶蛙预览-2026-11-22-第3批.zip`（细节修复 + 动画，
+- 桌面预览包：`<历史预览包，未公开>`（细节修复 + 动画，
   17 个文件，含 README 对照）；仓库说明
   `docs/baseline/p4/preview-2026-11-22-batch3/README.md`。
 - 细节修复与动画批次已分别提交；全量 **517 项 0 失败 0 跳过**、桌宠 98、

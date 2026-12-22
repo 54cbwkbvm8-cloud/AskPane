@@ -1,184 +1,88 @@
+<h1 align="center"><img src="docs/images/askpane/app-256.png" width="40" alt=""> AskPane</h1>
+<p align="center"><strong>随时提问，专注不断。</strong><br>Windows 桌面 AI 助手 · 在当前工作中直接提问、识别屏幕与管理对话。</p>
 <p align="center">
-  <img src="docs/images/askpane/hero.webp" alt="AskPane — AI Assistant for Windows" width="100%">
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.4">下载最新版 ↗</a> ·
+  <a href="#quick-start">快速上手</a> · <a href="#features">功能一览</a> ·
+  <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues">反馈问题</a> · <a href="README_EN.md">English</a>
 </p>
-<h1 align="center"><img src="docs/images/askpane/app-256.png" width="36" alt=""> AskPane</h1>
 <p align="center">
-  <strong>随时提问，专注不断。</strong><br>
-  按下快捷键，把问题带到眼前。看文档、读代码、解题时，不必来回切换窗口。
-</p>
-<p align="center">
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1477cc?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Pre-release" src="https://img.shields.io/badge/RC-1.1.0--rc.1-303d55?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/54cbwkbvm8-cloud/AskPane?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/54cbwkbvm8-cloud/AskPane/total?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/Code-MIT-329663?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src-tauri"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-18232f?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src-tauri/Cargo.toml"><img alt="Rust" src="https://img.shields.io/badge/Rust-2021-95442c?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src"><img alt="React" src="https://img.shields.io/badge/React-UI-136e94?style=flat-square"></a>
-</p>
-<p align="center"><a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe"><b>下载 Windows 候选版 ↗</b></a> &nbsp;·&nbsp; <a href="#start"><b>快速上手</b></a> &nbsp;·&nbsp; <a href="#features"><b>功能一览</b></a> &nbsp;·&nbsp; <a href="CHANGELOG.md"><b>更新日志</b></a> &nbsp;·&nbsp; <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues"><b>反馈问题</b></a> &nbsp;·&nbsp; <a href="README_EN.md"><b>English</b></a></p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/dark.png">
-    <img src="docs/images/askpane/chat.png" width="94%" alt="AskPane 中的二分查找示例对话">
-  </picture><br>
-  <sub>Windows 11 原生界面，系统缩放 200%。图中为从本机历史恢复的示例对话。</sub>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/rc4/main-dark.png"><img src="docs/images/askpane/rc4/main-light.png" width="94%" alt="AskPane 浅色主界面、侧栏与三联选择器"></picture><br>
+  <sub>Windows 11 ARM64（x64 应用仿真），200% DPI · RC.4 原生界面实拍。</sub>
 </p>
 
-读到一段不懂的内容，按 **Ctrl + Alt + A** 框选，校对识别出的文字，再问一句“这里为什么要这样写？” 你可以把 AskPane 置顶在资料旁，边读边追问。
-
-**关于这个版本** · 原「奶蛙的荣光」现更名为 AskPane。当前为未签名的 Windows x64 候选版。在线问答需要自己的 API Key，服务商可能收费。公开包不含桌宠角色、音效或桌宠程序，桌宠互动不可用。
+> **v1.1.0-rc.4 测试版**：未签名；支持 Windows x64。多服务商切换、电脑执行及四个工作区模块的持久化后端仍为预览，不是已上线能力。
 
 <a id="features"></a>
-
 ## 功能一览
 
-| 想做什么 | 在 AskPane 里 |
-|:--|:--|
-| **⌨️ 随手提问** | 切换助手与搜题模式。自定义组合键，冲突时可换键重试。 |
-| **✂️ 截图提问** | 截取选区或当前屏幕。本地 OCR 结果可以修改，发送图片需要单独确认和适配的模型。 |
-| **📎 阅读文件** | 在本机提取文档或代码，查看截断和跳过的部分，确认后再发送。 |
-| **🎙️ 本地听写** | 下载或导入 SenseVoice 模型后，在电脑上把语音转成可编辑的文字。 |
-| **💬 连续对话** | 停止生成、编辑问题或重新生成。按需开启本机历史，搜索和整理会话。 |
-| **⚙️ 配置服务** | 使用 DeepSeek 或兼容的 HTTPS 文本服务。按模型能力设置深度思考。 |
+- **⌨️ 桌面聊天与截图**：全局快捷键、可置顶窗口、截图 OCR 校对、附件只读预览、流式对话和可选本机历史。
+- **◫ 三联选择器**：工作模式、按厂商分组的模型目录、关闭／低／中／高思考强度（`thinking_effort` 持久化）；实际请求仍由已配置的 DeepSeek 或兼容 HTTPS 服务处理。
+- **▤ 四大导航模块**：项目、插件、定时、扩展的独立预览页面；切换时不残留聊天标题。
+- **🌐 双语界面**：跟随系统、简体中文或 English，无需重启；实机验证 11 个英文设置分类无截断。
+- **◈ 本机记忆**：显式记住、忘记、确认保存及统一管理；本地 `memory-v1.json` 最多 50 条、每条最多 120 字符，相关性召回最多 6 条且注入不超过 800 UTF-8 字节；测试实测 85 字节，关闭总开关后为 0 字节。
+- **🐸 静音原创桌宠**：.NET 10 桌宠、15 个 NWP 动画包、0 音频文件；可启停、显隐及快捷提问，气泡与主窗同步。素材分发范围见第三方声明。
+- **◐ 主题与图标**：运行态窗口、托盘及默认头像随浅／深主题切换；静态浅色图标共 10 尺寸（16–256 px）。
+- **🎙️ 本地语音**：可选下载或导入 SenseVoice；识别文字可校对，模型权重不随安装包分发。
 
-<table>
-<tr>
-<td width="50%" valign="top"><b>📌 放在手边</b><br><br>置顶、紧凑模式和透明度控制，让窗口留在最顺手的位置。</td>
-<td width="50%" valign="top"><b>◐ 读得舒服</b><br><br>切换浅色、深色或跟随系统。调整字号、头像和背景。</td>
-</tr>
-</table>
+<p align="center"><img src="docs/images/askpane/rc4/main-dark.png" width="80%" alt="深色主界面"><br><sub>深色界面和主题自适应标识。</sub></p>
 
-<img src="docs/images/askpane/floating-pane.webp" width="100%" alt="Stay in flow. Ask anywhere.">
+### 三联底栏
 
-上图为品牌宣传海报。
+<table><tr>
+<td width="33%"><b>工作模式</b><br><a href="docs/images/askpane/rc4/work-modes.png"><img src="docs/images/askpane/rc4/work-modes.png" width="100%" alt="工作模式"></a></td>
+<td width="33%"><b>模型分组</b><br><a href="docs/images/askpane/rc4/model-groups.png"><img src="docs/images/askpane/rc4/model-groups.png" width="100%" alt="模型分组"></a></td>
+<td width="33%"><b>思考强度</b><br><a href="docs/images/askpane/rc4/thinking-effort.png"><img src="docs/images/askpane/rc4/thinking-effort.png" width="100%" alt="思考强度"></a></td>
+</tr></table>
+<sub>点击截图可查看完整尺寸。模型清单中的非当前服务是隔离预览，不能据此认为已连接对应模型。</sub>
 
-<a id="gallery"></a>
+### 语言与记忆
 
-## 看看它能做什么
+<table><tr>
+<td width="33%"><b>English 设置</b><br><a href="docs/images/askpane/rc4/language-en.png"><img src="docs/images/askpane/rc4/language-en.png" width="100%" alt="英文设置"></a></td>
+<td width="33%"><b>记忆管理</b><br><a href="docs/images/askpane/rc4/memory-settings.png"><img src="docs/images/askpane/rc4/memory-settings.png" width="100%" alt="记忆设置"></a></td>
+<td width="33%"><b>跨对话召回</b><br><a href="docs/images/askpane/rc4/memory-cross-session.png"><img src="docs/images/askpane/rc4/memory-cross-session.png" width="100%" alt="跨对话记忆验证"></a></td>
+</tr></table>
+<sub>跨对话截图为受控本机回环验收，不是付费云端模型回答。</sub>
 
-以下为 Windows 11 ARM64 虚拟机运行 x64 应用的窗口实拍。OCR 示例使用合成屏幕和本地验收服务，发送前请校对符号和公式。
-
-<table>
-<tr>
-<td width="50%"><strong>首次启动</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="首次启动"></a></td>
-<td width="50%"><strong>深色聊天</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="深色聊天"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>截图与本机 OCR 校对</strong><br><br><a href="docs/images/askpane/ocr.png"><img src="docs/images/askpane/ocr.png" width="100%" alt="截图与本机 OCR 校对"></a></td>
-<td width="50%"><strong>AI 服务与模型</strong><br><br><a href="docs/images/askpane/models.png"><img src="docs/images/askpane/models.png" width="100%" alt="AI 服务与模型"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>本地听写设置</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="本地听写设置"></a></td>
-<td width="50%"><strong>头像与个性化</strong><br><br><a href="docs/images/askpane/personal.png"><img src="docs/images/askpane/personal.png" width="100%" alt="头像与个性化"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>字号与主题</strong><br><br><a href="docs/images/askpane/appearance.png"><img src="docs/images/askpane/appearance.png" width="100%" alt="字号与主题"></a></td>
-<td width="50%"><strong>关于 AskPane</strong><br><br><a href="docs/images/askpane/about.png"><img src="docs/images/askpane/about.png" width="100%" alt="关于 AskPane"></a></td>
-</tr>
-</table>
-
-[浅色海报](docs/images/askpane/light.webp) · [竖版海报](docs/images/askpane/portrait.webp)
-
-<a id="start"></a>
-
+<a id="quick-start"></a>
 ## 快速上手
 
-**[⬇ AskPane-1.1.0-rc.1-Windows-x64-setup.exe](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe)** · [SHA256SUMS.txt](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/SHA256SUMS.txt) · [Release](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1)
+| 平台 | 安装包 |
+|:--|:--|
+| Windows · x64 | [AskPane-1.1.0-rc.4-Windows-x64-setup.exe](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.4/AskPane-1.1.0-rc.4-Windows-x64-setup.exe) · [SHA256SUMS.txt](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.4/SHA256SUMS.txt) |
 
-1. 在 Windows x64 上核对下载文件的 SHA-256，安装并从开始菜单打开 **AskPane**。需要 WebView2 及 Microsoft VC++ x64 运行库。
-2. 打开 **设置 → AI 模型**，选择服务、保存地址及模型，再为该地址设置 Key。连接测试会发送一条可能计费的请求。
-3. 按 **Ctrl + Alt + Space** 唤出助手，或用 **Ctrl + Alt + Q** 进入搜题模式。按 **Ctrl + Alt + F10** 显示或隐藏窗口。
-4. 按 **Ctrl + Alt + A** 框选或 **Ctrl + Alt + S** 截取当前屏幕，提取并校对文字。确认问题后按 Enter 发送，Shift + Enter 换行。
+1. 下载并核对 SHA-256。从官方仓库发行页下载；未签名可能触发 SmartScreen。只有确认来源和校验值一致、了解风险且组织策略允许时，才自行选择「更多信息 → 仍要运行」，不要关闭系统防护。
+2. 安装并启动 AskPane；需 WebView2 和 VC++ x64 运行库。退出旧版并备份本机数据后可原地升级，RC.1/RC.2/RC.3 → RC.4 已在隔离环境验证。
+3. 在「设置 → AI 模型」填写自己的服务地址、模型和 Key，按需测试连接（可能计费）。使用设置中的全局快捷键唤出窗口或截图，校对后再发送；也可使用本机 OCR／语音。
 
-<a id="faq"></a>
-
-## 常见问题
+## 其他说明
 
 <details>
-<summary><b>如何安装？打不开怎么办？</b></summary>
+<summary><b>本地数据与隐私</b></summary>
 
-使用上方 RC 安装包，核对校验值。缺少组件请安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [VC++ x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。请保留系统安全防护。
+历史默认关闭；启用后 SQLite 正文未加密。密钥通过当前 Windows 账户 DPAPI 保存，不记录密钥。记忆保存在本机，显式保存并拦截疑似凭据，不自动写入附件或 OCR 大段内容。启用时相关记忆会随系统提示发送至当前配置的服务，关闭后注入为零。在线问题与确认的附件内容会发送给服务商。参见 [隐私说明](docs/ASKPANE_PRIVACY.md)。
+
+</details>
+<details>
+<summary><b>当前预览模块边界与已知限制</b></summary>
+
+非当前服务商模型仅为目录预览；本地／云端电脑选项只展示状态与说明，实际发送仍走聊天模式，不执行命令或连接远程主机。项目、插件、定时、扩展为前端预览，尚无持久化后端。物理 AMD64 硬件、非 200% 或多屏混合 DPI、真实麦克风、真实付费云端 API、Authenticode 签名尚未验收。OCR 可能漏字，请校对。
+
+</details>
+<details>
+<summary><b>常见问题</b></summary>
+
+- 无法启动：检查 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [VC++ x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)；勿关闭安全保护。
+- 无法发送：检查当前服务、模型和凭据；预览模型不会替换实际后端。
+- 升级与卸载：退出托盘与桌宠后操作，先备份重要数据，按卸载提示选择是否保留。
+- 语音：需自行下载或导入兼容模型，真实麦克风尚未在本轮复验。
+
+</details>
+<details>
+<summary><b>开源协议与致谢</b></summary>
+
+项目源码遵循 [MIT](LICENSE)；原创品牌、桌宠素材以及第三方依赖各有适用条款。保留原作者署名与第三方许可，详见 [第三方声明](THIRD_PARTY_NOTICES.md) 与 [公开发行声明](naiwa/desktop/naiwa/distribution/NOTICE.md)。感谢 Tauri、Rust、React、Python、.NET 及原始桌宠项目的贡献者。
 
 </details>
 
-<details>
-<summary><b>在哪里配置 AI？</b></summary>
-
-在「AI 模型」设置中输入模型名和凭据。更换服务地址后需单独配置该服务的密钥。请先核实第三方服务的收费和隐私条款。
-
-</details>
-
-<details>
-<summary><b>如何换快捷键或解决冲突？</b></summary>
-
-退出旧版助手，在「快捷键」中重新录入并保存。若组合键被占用，请换用空闲组合并检查实际注册状态。
-
-</details>
-
-<details>
-<summary><b>OCR 离线吗？</b></summary>
-
-使用 Windows 本地文字识别，需要相应的系统语言包。混排、公式和表格可能识别有误，请先校对。文字提问与发送原图是两个选项。
-
-</details>
-
-<details>
-<summary><b>怎样使用语音？</b></summary>
-
-在「语音」下载或导入匹配的模型文件，选择麦克风后开始录音。模型不随安装包分发。识别后可以修改文字。
-
-</details>
-
-<details>
-<summary><b>聊天记录保存在哪里？</b></summary>
-
-默认关闭。启用后可搜索、重命名、删除或清空。关闭保存会保留已有记录。数据库位于 %LOCALAPPDATA%\NaiwaModern，SQLite 正文未加密。
-
-</details>
-
-<details>
-<summary><b>哪些数据会发送出去？</b></summary>
-
-提交的问题、相关上下文与确认的附件内容会发往配置的服务。密钥由当前账户的 Windows DPAPI 保护，AI 设置位于 %APPDATA%\AIQuizOverlay。
-
-</details>
-
-<details>
-<summary><b>如何从旧版升级？</b></summary>
-
-先退出旧版，备份数据，再装入独立的 AskPane 目录。不要覆盖旧目录或同时运行两个版本。新版沿用兼容数据目录。原版 Qt 没有新版会话数据库，旧启动项需单独管理。
-
-</details>
-
-<details>
-<summary><b>如何卸载？</b></summary>
-
-从托盘退出，再打开 Windows 设置 → 应用 → 已安装的应用，卸载 AskPane。保留需要的数据，卸载前不要清空共享目录。
-
-</details>
-
-<details>
-<summary><b>有哪些限制？</b></summary>
-
-界面主要为简体中文。此 RC 未签名、无桌宠、未附带独立浏览器或语音模型。视觉输入取决于模型。在线推理需要联网。
-
-</details>
-
-<a id="links"></a>
-
-## 更多信息
-
-[更新日志](CHANGELOG.md) · [反馈问题](https://github.com/54cbwkbvm8-cloud/AskPane/issues) · [构建与贡献](naiwa/README.md) · [隐私说明](docs/ASKPANE_PRIVACY.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [源码许可](LICENSE)
-
-反馈前请删去密钥、私人文件路径和聊天内容。MIT 适用于项目源码，品牌及第三方资源另有权利说明。
-
-## Star History
-
-<a href="https://star-history.com/#54cbwkbvm8-cloud/AskPane&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date" alt="AskPane Star History" width="100%">
-  </picture>
-</a>
+[更新日志](CHANGELOG.md) · [开发进度](docs/PROGRESS.md) · [发行记录](https://github.com/54cbwkbvm8-cloud/AskPane/releases) · [反馈问题](https://github.com/54cbwkbvm8-cloud/AskPane/issues)

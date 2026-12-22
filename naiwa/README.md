@@ -14,7 +14,7 @@
 
 ## 在 Windows x64 构建
 
-使用全新工作目录，安装 MSVC C++ 工作负载和 Windows SDK、WebView2、Rust MSVC、Node 24 与 CPython 3.11 x64。使用项目锁文件。下列 PowerShell 命令从仓库的 naiwa 目录开始，每步需成功后再继续。不要设置 VITE_M3_PREVIEW、VITE_PRIVATE_PET 或启用 private-pet 特性。
+使用全新工作目录，安装 MSVC C++ 工作负载和 Windows SDK、WebView2、Rust MSVC、Node 24 与 CPython 3.11 x64。使用项目锁文件。下列历史 RC.1 命令仅用于了解构建结构，不可直接用于 RC.4 完整打包（RC.4 需要独立验证的桌宠运行时和升级守卫）。不要设置历史预览环境变量。RC.4 公开发行已恢复静音桌宠，需要 .NET 10 Windows x64 运行时及按清单核验的 15 个 NWP 源素材。
 
 ```powershell
 py -3.11-64 -m venv .venv
@@ -39,4 +39,4 @@ npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config 
 
 ## 贡献
 
-先搜索已有 Issue。提交改动时请说明复现方式、数据影响和相关测试。不要提交任何账号凭据、个人配置、工作区数据库、私有脚本、安装程序、机器日志或未知授权素材。公开版不附带历史桌宠媒体，保留协议和程序源码用于维护。历史文档中的旧名称、测试环境和旧下载方式不代表当前发布配置。
+先搜索已有 Issue。提交改动时请说明复现方式、数据影响和相关测试。不要提交任何账号凭据、个人配置、工作区数据库、私有脚本、安装程序、机器日志或未知授权素材。RC.4 公开版仅包含授权的 15 个静音 NWP 原始动画包及桌宠源码，不纳入未核实音频、安装二进制或私人测试日志。历史文档中的旧名称、测试环境和旧下载方式不代表当前发布配置。

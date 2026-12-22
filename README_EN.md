@@ -1,184 +1,88 @@
+<h1 align="center"><img src="docs/images/askpane/app-256.png" width="40" alt=""> AskPane</h1>
+<p align="center"><strong>Ask without leaving your flow.</strong><br>A Windows desktop AI assistant for asking questions, reading the screen, and managing conversations alongside your work.</p>
 <p align="center">
-  <img src="docs/images/askpane/hero.webp" alt="AskPane — AI Assistant for Windows" width="100%">
+  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.4">Download latest ↗</a> ·
+  <a href="#quick-start">Quick Start</a> · <a href="#features">Features</a> ·
+  <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues">Report an issue</a> · <a href="README.md">简体中文</a>
 </p>
-<h1 align="center"><img src="docs/images/askpane/app-256.png" width="36" alt=""> AskPane</h1>
 <p align="center">
-  <strong>Ask without leaving your flow.</strong><br>
-  Bring an AI assistant alongside your work with a keyboard shortcut. Ask about a document, a code snippet or a problem on screen.
-</p>
-<p align="center">
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1477cc?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1"><img alt="Pre-release" src="https://img.shields.io/badge/RC-1.1.0--rc.1-303d55?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/54cbwkbvm8-cloud/AskPane?style=flat-square"></a>
-  <a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/54cbwkbvm8-cloud/AskPane/total?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/Code-MIT-329663?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src-tauri"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-18232f?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src-tauri/Cargo.toml"><img alt="Rust" src="https://img.shields.io/badge/Rust-2021-95442c?style=flat-square"></a>
-  <a href="naiwa/desktop/naiwa/src"><img alt="React" src="https://img.shields.io/badge/React-UI-136e94?style=flat-square"></a>
-</p>
-<p align="center"><a href="https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe"><b>Download for Windows (RC) ↗</b></a> &nbsp;·&nbsp; <a href="#start"><b>Get started</b></a> &nbsp;·&nbsp; <a href="#features"><b>Features</b></a> &nbsp;·&nbsp; <a href="CHANGELOG.md"><b>Changelog</b></a> &nbsp;·&nbsp; <a href="https://github.com/54cbwkbvm8-cloud/AskPane/issues"><b>Report an issue</b></a> &nbsp;·&nbsp; <a href="README.md"><b>简体中文</b></a></p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/dark.png">
-    <img src="docs/images/askpane/chat.png" width="94%" alt="Binary search explained in AskPane">
-  </picture><br>
-  <sub>AskPane on Windows 11 at 200% scaling. The example conversation was restored from a local test profile.</sub>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/askpane/rc4/main-dark.png"><img src="docs/images/askpane/rc4/main-light.png" width="94%" alt="AskPane light mode, sidebar, and three selectors"></picture><br>
+  <sub>RC.4 native UI on Windows 11 ARM64 (x64 emulation), at 200% DPI.</sub>
 </p>
 
-Press **Ctrl + Alt + A** to select a passage, correct the recognized text and ask “Why does this work?” Pin AskPane next to the source and keep reading as the answer streams in.
-
-**About this build** · Formerly 奶蛙的荣光, AskPane is available as an unsigned Windows x64 release candidate. Online chat requires your own API key and may incur provider fees. This build excludes the pet program, artwork and sounds. Pet interactions are unavailable.
+> **v1.1.0-rc.4 pre-release**: unsigned, for Windows x64. Multi-provider switching, computer execution, and persistent backends for the four workspace modules remain previews, not shipped capabilities.
 
 <a id="features"></a>
-
 ## Features
 
-| Task | In AskPane |
+- **⌨️ Desktop chat and screenshots**: global shortcuts, always-on-top window, editable screenshot OCR, read-only attachment preview, streaming chat, and optional local history.
+- **◫ Three composer selectors**: work mode, provider-grouped model catalog, and off/low/medium/high thinking effort (persistent `thinking_effort`); requests still use the configured DeepSeek or compatible HTTPS service.
+- **▤ Four navigation modules**: separate preview pages for Projects, Plugins, Schedules, and Extensions; chat titles disappear when switching modules.
+- **🌐 Bilingual UI**: choose system, Simplified Chinese, or English without restarting; all 11 English settings categories fit in the verified UI.
+- **◈ Local memory**: explicit remember, forget, confirmation, and management; local `memory-v1.json` stores up to 50 entries of 120 characters each. Recall is capped at six entries and 800 UTF-8 bytes per injection; the test measured 85 bytes, and zero when disabled.
+- **🐸 Original silent desktop companion**: .NET 10, 15 NWP animation packs, and zero audio files; start, stop, toggle visibility, and ask via a bubble synchronized with the main window. See the third-party notice for distribution scope.
+- **◐ Themes and icons**: live window, tray, and default avatar adapt to light/dark theme; ten static light icon sizes (16–256 px).
+- **🎙️ Local dictation**: optionally download or import SenseVoice; review the transcription before sending. Model weights are not included.
+
+<p align="center"><img src="docs/images/askpane/rc4/main-dark.png" width="80%" alt="Dark main window"><br><sub>Dark theme and adaptive branding.</sub></p>
+
+### Composer selectors
+
+<table><tr>
+<td width="33%"><b>Work mode</b><br><a href="docs/images/askpane/rc4/work-modes.png"><img src="docs/images/askpane/rc4/work-modes.png" width="100%" alt="Work mode"></a></td>
+<td width="33%"><b>Model groups</b><br><a href="docs/images/askpane/rc4/model-groups.png"><img src="docs/images/askpane/rc4/model-groups.png" width="100%" alt="Model groups"></a></td>
+<td width="33%"><b>Thinking effort</b><br><a href="docs/images/askpane/rc4/thinking-effort.png"><img src="docs/images/askpane/rc4/thinking-effort.png" width="100%" alt="Thinking effort"></a></td>
+</tr></table>
+<sub>Open each image at full size. Models outside the current configured service are isolated previews, not live integrations.</sub>
+
+### Language and memory
+
+<table><tr>
+<td width="33%"><b>English settings</b><br><a href="docs/images/askpane/rc4/language-en.png"><img src="docs/images/askpane/rc4/language-en.png" width="100%" alt="English settings"></a></td>
+<td width="33%"><b>Memory management</b><br><a href="docs/images/askpane/rc4/memory-settings.png"><img src="docs/images/askpane/rc4/memory-settings.png" width="100%" alt="Memory settings"></a></td>
+<td width="33%"><b>Cross-chat recall</b><br><a href="docs/images/askpane/rc4/memory-cross-session.png"><img src="docs/images/askpane/rc4/memory-cross-session.png" width="100%" alt="Cross-chat memory verification"></a></td>
+</tr></table>
+<sub>The cross-chat screenshot shows a controlled local loopback test, not a paid cloud-model response.</sub>
+
+<a id="quick-start"></a>
+## Quick Start
+
+| Platform | Installer |
 |:--|:--|
-| **⌨️ Ask anywhere** | Switch between assistant and study modes. Customize shortcuts and resolve conflicts in Settings. |
-| **✂️ Ask about a screenshot** | Capture a region or the current screen. Edit local OCR text or explicitly send an image to a supported model. |
-| **📎 Read documents** | Preview the extracted text, including omissions and truncation, before sharing it with the provider. |
-| **🎙️ Dictate offline** | Download or import SenseVoice, then transcribe speech locally and edit the result before sending. |
-| **💬 Follow up** | Stop a response, edit a prompt or regenerate an answer. Opt in to searchable local history. |
-| **⚙️ Choose a service** | Use DeepSeek or a compatible HTTPS text endpoint. Thinking controls depend on the model. |
+| Windows · x64 | [AskPane-1.1.0-rc.4-Windows-x64-setup.exe](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.4/AskPane-1.1.0-rc.4-Windows-x64-setup.exe) · [SHA256SUMS.txt](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.4/SHA256SUMS.txt) |
 
-<table>
-<tr>
-<td width="50%" valign="top"><b>📌 Keep it nearby</b><br><br>Pin the window, adjust opacity or switch to compact mode.</td>
-<td width="50%" valign="top"><b>◐ Make it yours</b><br><br>Choose light, dark or system colors. Adjust text size, avatars and background.</td>
-</tr>
-</table>
+1. Download and verify SHA-256 from the official repository release. The unsigned installer may trigger SmartScreen. Only if you verify the source and hash, understand the risks, and your organization's policy allows it, choose More info → Run anyway; keep system protections enabled.
+2. Install and launch AskPane. WebView2 and the VC++ x64 runtime are required. Exit the old version and back up local data before upgrading; in-place upgrades from RC.1/RC.2/RC.3 were verified in isolation.
+3. Configure your own endpoint, model and key under Settings → AI Models. A connection test may incur charges. Use the global shortcuts shown in Settings, review OCR before sending, or use local OCR/dictation.
 
-<img src="docs/images/askpane/floating-pane.webp" width="100%" alt="Stay in flow. Ask anywhere.">
-
-The banner above is a promotional illustration.
-
-<a id="gallery"></a>
-
-## A closer look
-
-Screens from a Windows 11 ARM64 VM running the x64 app. The OCR example uses a synthetic screen and a local test service. Review symbols and formulas before sending.
-
-<table>
-<tr>
-<td width="50%"><strong>First launch</strong><br><br><a href="docs/images/askpane/welcome.png"><img src="docs/images/askpane/welcome.png" width="100%" alt="First launch"></a></td>
-<td width="50%"><strong>Dark mode</strong><br><br><a href="docs/images/askpane/dark.png"><img src="docs/images/askpane/dark.png" width="100%" alt="Dark mode"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>Review OCR text</strong><br><br><a href="docs/images/askpane/ocr.png"><img src="docs/images/askpane/ocr.png" width="100%" alt="Review OCR text"></a></td>
-<td width="50%"><strong>AI services and models</strong><br><br><a href="docs/images/askpane/models.png"><img src="docs/images/askpane/models.png" width="100%" alt="AI services and models"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>Local dictation</strong><br><br><a href="docs/images/askpane/voice.png"><img src="docs/images/askpane/voice.png" width="100%" alt="Local dictation"></a></td>
-<td width="50%"><strong>Avatars and personalization</strong><br><br><a href="docs/images/askpane/personal.png"><img src="docs/images/askpane/personal.png" width="100%" alt="Avatars and personalization"></a></td>
-</tr>
-<tr>
-<td width="50%"><strong>Typography and themes</strong><br><br><a href="docs/images/askpane/appearance.png"><img src="docs/images/askpane/appearance.png" width="100%" alt="Typography and themes"></a></td>
-<td width="50%"><strong>About AskPane</strong><br><br><a href="docs/images/askpane/about.png"><img src="docs/images/askpane/about.png" width="100%" alt="About AskPane"></a></td>
-</tr>
-</table>
-
-[Light poster](docs/images/askpane/light.webp) · [Portrait poster](docs/images/askpane/portrait.webp)
-
-<a id="start"></a>
-
-## Get started
-
-**[⬇ AskPane-1.1.0-rc.1-Windows-x64-setup.exe](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/AskPane-1.1.0-rc.1-Windows-x64-setup.exe)** · [SHA256SUMS.txt](https://github.com/54cbwkbvm8-cloud/AskPane/releases/download/v1.1.0-rc.1/SHA256SUMS.txt) · [Release](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.1)
-
-1. Verify the installer’s SHA-256 on Windows x64. Install and open **AskPane** from Start. WebView2 and the Microsoft VC++ x64 runtime are required.
-2. Open **设置 → AI 模型** (Settings → AI model). Save your endpoint and model, then enter the key for that service. A connection test sends a potentially billable request.
-3. Use **Ctrl + Alt + Space** for the assistant, **Ctrl + Alt + Q** for study mode or **Ctrl + Alt + F10** to toggle visibility.
-4. Select a region with **Ctrl + Alt + A** or capture the current display with **Ctrl + Alt + S**. Extract and review the text. Press Enter to send or Shift + Enter for a new line.
-
-<a id="faq"></a>
-
-## FAQ
+## More information
 
 <details>
-<summary><b>How do I install it or fix a startup error?</b></summary>
+<summary><b>Local data and privacy</b></summary>
 
-Use the RC installer above and verify its checksum. Check [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) and [VC++ x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). Keep Windows protections enabled.
+History is off by default; SQLite conversation text is not encrypted when enabled. Credentials use DPAPI for the current Windows account and are not logged. Memory is stored locally, saved explicitly, checks for suspected secrets, and does not automatically copy full attachments or OCR text. Relevant memory becomes part of the system prompt sent to your configured service when enabled; injection is zero when disabled. Online questions and approved attachment content go to the provider. See [Privacy](docs/ASKPANE_PRIVACY.md).
+
+</details>
+<details>
+<summary><b>Preview boundaries and known limitations</b></summary>
+
+Models outside the configured provider are catalog previews. Local/cloud computer options display preview information and send requests through chat; no commands or remote connections are executed. Projects, Plugins, Schedules, and Extensions are frontend previews without persistent backends. Physical AMD64 hardware, scaling other than 200%, mixed multi-monitor DPI, real microphones, paid cloud APIs, and Authenticode signing remain unverified or unavailable. Review OCR for omissions.
+
+</details>
+<details>
+<summary><b>FAQ</b></summary>
+
+- Startup: check [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) and [VC++ x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). Keep protections enabled.
+- Sending: verify the configured service, model and credentials. Preview models do not replace the active backend.
+- Upgrade/uninstall: exit the tray and companion first, back up important data, and choose whether to retain data when prompted.
+- Dictation: download or import a compatible model. Real microphone hardware was not retested in this round.
+
+</details>
+<details>
+<summary><b>License and credits</b></summary>
+
+Project source is [MIT](LICENSE); branding, original companion artwork, and third-party dependencies have their own applicable terms. Retain attribution and notices; see [Third-party notices](THIRD_PARTY_NOTICES.md) and [public distribution notice](naiwa/desktop/naiwa/distribution/NOTICE.md). Thanks to contributors to Tauri, Rust, React, Python, .NET and the original companion project.
 
 </details>
 
-<details>
-<summary><b>How do I configure AI?</b></summary>
-
-Enter the model ID and credentials under AI settings. Credentials are bound to the service. Check the new provider’s fees and privacy terms first.
-
-</details>
-
-<details>
-<summary><b>How do I change conflicting shortcuts?</b></summary>
-
-Quit the older assistant, then record and save a new combination under 快捷键. If another app owns it, pick a free combination and check the registration status.
-
-</details>
-
-<details>
-<summary><b>Does OCR work offline?</b></summary>
-
-Recognition runs locally using installed Windows OCR languages. Check mixed text, formulas and tables carefully. Sending extracted text and sharing an image are separate actions.
-
-</details>
-
-<details>
-<summary><b>How do I use dictation?</b></summary>
-
-Under 语音, download or import the matching model, select a microphone and record. Weights are not bundled. Edit the transcript before sending.
-
-</details>
-
-<details>
-<summary><b>Where is my chat history?</b></summary>
-
-History is off by default. Enable it to search, rename, delete or clear saved sessions. Turning it off leaves prior records intact. SQLite content under %LOCALAPPDATA%\NaiwaModern is not encrypted.
-
-</details>
-
-<details>
-<summary><b>What leaves my PC?</b></summary>
-
-Submitted prompts, conversation context and confirmed attachment content go to the configured provider. Windows DPAPI protects saved keys for the current account. AI settings use %APPDATA%\AIQuizOverlay.
-
-</details>
-
-<details>
-<summary><b>How do I upgrade?</b></summary>
-
-Exit the old version, back up your data and install to a separate AskPane folder. Do not overwrite the previous directory or run both versions together. Compatible profiles are reused. Legacy Qt has no modern history database. Manage old startup entries separately.
-
-</details>
-
-<details>
-<summary><b>How do I uninstall?</b></summary>
-
-Exit via the tray. In Windows Settings → Apps → Installed apps, uninstall AskPane. Keep any data you need and avoid clearing shared profiles.
-
-</details>
-
-<details>
-<summary><b>What are the limitations?</b></summary>
-
-The interface is primarily Simplified Chinese. This unsigned RC omits the pet, optional browser and speech weights. Image input is model-dependent. Online inference requires network access.
-
-</details>
-
-<a id="links"></a>
-
-## Project links
-
-[Changelog](CHANGELOG.md) · [Issues](https://github.com/54cbwkbvm8-cloud/AskPane/issues) · [Build & contribute](naiwa/README.md) · [Privacy](docs/ASKPANE_PRIVACY.md) · [Notices](THIRD_PARTY_NOTICES.md) · [Source license](LICENSE)
-
-Remove keys, private paths and messages from issue reports. The MIT license covers project code. Branding and third-party materials have separate terms.
-
-## Star History
-
-<a href="https://star-history.com/#54cbwkbvm8-cloud/AskPane&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=54cbwkbvm8-cloud/AskPane&amp;type=Date" alt="AskPane Star History" width="100%">
-  </picture>
-</a>
+[Changelog](CHANGELOG.md) · [Development progress](docs/PROGRESS.md) · [Releases](https://github.com/54cbwkbvm8-cloud/AskPane/releases) · [Issues](https://github.com/54cbwkbvm8-cloud/AskPane/issues)
