@@ -6,9 +6,14 @@ export const maxInputBytes = 2000
 export type Chunk = { id: number; session: number; seq: number; text: string }
 export type HistoryItem = { role: 'user' | 'assistant'; content: string }
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high'
+export type AiProvider = 'deepseek' | 'openai' | 'anthropic' | 'google' | 'compatible'
+export type CredentialState = 'configured' | 'missing'
+export type ProviderCredentials = Record<AiProvider, CredentialState>
 export type AiStatus = {
   compatible_origin?: string
-  credential: 'configured' | 'missing'
+  credential: CredentialState
+  credentials?: ProviderCredentials
+  provider?: AiProvider
   model: string
   mode: 'quiz' | 'global_assistant'
   thinking_effort?: ThinkingEffort
@@ -43,8 +48,8 @@ export function getAiStatus() {
   return invoke<AiStatus>('ai_status')
 }
 
-export function saveAiKey(key: string, target?: string) {
-  return invoke<void>('ai_save_key', { key, target })
+export function saveAiKey(key: string, target?: string, provider?: AiProvider) {
+  return invoke<void>('ai_save_key', { key, target, provider })
 }
 
 export type Persona = { strength: 'off' | 'light' | 'full'; style: 'classmate' | 'lab' | 'slow'; prompt: string }
@@ -52,12 +57,23 @@ export type AiSettingsInput = Pick<AiStatus, 'model' | 'mode' | 'timeout_seconds
   schema_version: 1
   system_prompt: string | null
   persona?: Persona
+  provider?: AiProvider
+  provider_models?: Partial<Record<AiProvider, string>>
   compatible_origin?: string
   thinking?: boolean
   thinking_effort?: ThinkingEffort
 }
-export type AiSettings = AiSettingsInput & { credential: AiStatus['credential']; provider: 'deepseek' | 'compatible'; origin: string; source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved' }
-type AiSettingsAction = { kind: 'get' | 'reset' | 'test_connection' } | { kind: 'delete_key'; target?: string }
+export type AiSettings = AiSettingsInput & {
+  credential: CredentialState
+  credentials?: ProviderCredentials
+  provider: AiProvider
+  origin: string
+  source: 'defaults' | 'legacy' | 'legacy_invalid' | 'saved'
+}
+type AiSettingsAction =
+  | { kind: 'get' | 'reset' }
+  | { kind: 'test_connection'; provider?: AiProvider; model?: string; target?: string }
+  | { kind: 'delete_key'; target?: string; provider?: AiProvider }
   | { kind: 'update'; settings: AiSettingsInput }
 
 export type Attachment = {

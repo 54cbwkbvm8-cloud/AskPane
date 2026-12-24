@@ -21,12 +21,15 @@ def main() -> int:
         legacy = get_config_path()
 
         class LoopbackService(AIService):
+            def _base_url_for(self, _provider: str) -> str:
+                return origin
+
+            def _check_origin(self, _config: AppConfig) -> None:
+                return
+
             def _configuration(self):
                 effective, prompt = super()._configuration()
                 return replace(effective, base_url=origin, timeout_seconds=1), prompt
-
-            def _credential(self, _: AppConfig):
-                return self.read_key()
 
         store = ModernAISettingsStore(legacy.with_name(SETTINGS_FILE_NAME), legacy)
         return run_stdio(LoopbackService(lambda: config, load_api_key, get_api_key_path().is_file,

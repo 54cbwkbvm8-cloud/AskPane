@@ -33,11 +33,19 @@ class ProviderCapabilities:
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, object]
+
+
+@dataclass(frozen=True)
 class ChatRequest:
     config: AppConfig
     credential: str
     messages: list[dict[str, object]]
     max_tokens: int | None = None
+    tools: list[dict[str, object]] | None = None
 
 
 class ChatStream(Protocol):

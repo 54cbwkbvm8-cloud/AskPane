@@ -276,6 +276,16 @@ h2 { margin: 20px 0 8px; font-size: 16px; font-weight: 640; }
 .composer-model-menu { min-width: 280px; display: flex; flex-direction: column; max-block-size: min(420px, 60dvh); overflow: hidden; }
 .composer-model-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-inline-end: 2px; }
 .composer-provider-label { padding: 6px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em; color: var(--app-muted-more); text-transform: uppercase; }
+.composer-provider-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 2px; }
+.composer-provider-label-inline { font-size: 11px; font-weight: 640; color: var(--app-muted-more); }
+.composer-cred-pill { font-size: 10px; line-height: 1.25; padding: 1px 6px; border-radius: 999px; background: var(--app-well); color: var(--app-muted); border: 1px solid var(--app-edge); }
+.composer-cred-pill.is-ready { background: color-mix(in srgb, var(--app-ok) 14%, transparent); color: var(--app-ok); border-color: color-mix(in srgb, var(--app-ok) 34%, transparent); }
+.provider-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.provider-tab { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: var(--radius-control); border: 1px solid var(--app-edge); background: var(--app-panel); color: var(--app-text); font-size: 12.5px; cursor: pointer; transition: background var(--ui-fade) var(--ui-ease), border-color var(--ui-fade) var(--ui-ease); }
+.provider-tab:hover { background: var(--app-hover); }
+.provider-tab[aria-selected="true"] { background: var(--app-well); border-color: var(--app-focus); font-weight: 600; }
+.provider-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--app-edge); flex: none; }
+.provider-dot.is-ready { background: var(--app-ok); }
 .composer-thinking-menu { min-width: 244px; }
 .composer-menu-label { padding: 4px 8px 3px; font-size: 11px; font-weight: 600; color: var(--app-muted-more); }
 .composer-menu-label-spaced { margin-top: 6px; }

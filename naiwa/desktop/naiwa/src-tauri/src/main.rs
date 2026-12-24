@@ -99,8 +99,9 @@ async fn ai_save_key(
     service: State<'_, AiService>,
     key: String,
     target: Option<String>,
+    provider: Option<String>,
 ) -> Result<(), Error> {
-    service.save_key(key, target).await
+    service.save_key(key, target, provider).await
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-"""The modern sidecar's versioned AI settings and read-only legacy fallback."""
+"""The modern sidecar's versioned multi-provider AI settings and read-only legacy fallback."""
 
 from dataclasses import asdict, dataclass, replace
 import json
@@ -11,8 +11,14 @@ import unicodedata
 
 from ..config import AppConfig, ConfigError, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECONDS, load_config
 from .persona import PersonaConfig, PERSONA_MAX_PROMPT, PERSONA_PRESETS, PERSONA_STRENGTHS
-from .compatible_api import BoundCredential, validate_origin
+from .compatible_api import BoundCredential, ProviderCredential, validate_origin
 from .network_policy import OFFICIAL_API_ORIGIN
+from .providers import (
+    OFFICIAL_PROVIDER_ORIGINS,
+    PROVIDER_IDS,
+    ProviderId,
+    provider_supports_thinking,
+)
 
 
 SETTINGS_FILE_NAME = "modern-ai-settings.json"
@@ -22,6 +28,14 @@ _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _PROMPT_LIMIT = 4096
 _SETTINGS_FILE_LIMIT = 16 * 1024
 _EDITABLE_FIELDS = {"schema_version", "model", "mode", "timeout_seconds", "system_prompt"}
+_OPTIONAL_FIELDS = {
+    "persona",
+    "thinking",
+    "thinking_effort",
+    "compatible_origin",
+    "provider",
+    "provider_models",
+}
 WorkMode = Literal["quiz", "global_assistant"]
 ThinkingEffort = Literal["off", "low", "medium", "high"]
 THINKING_EFFORTS: tuple[ThinkingEffort, ...] = ("off", "low", "medium", "high")
@@ -39,8 +53,18 @@ class ModernAISettings:
     compatible_origin: str | None = None
     thinking: bool = False
     thinking_effort: ThinkingEffort = "off"
+    provider: ProviderId = "deepseek"
+    provider_models: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
+        if self.provider not in PROVIDER_IDS:
+            raise ValueError("unsupported provider")
+        if self.compatible_origin and self.provider == "deepseek":
+            object.__setattr__(self, "provider", "compatible")
+        if self.provider == "compatible" and not self.compatible_origin:
+            raise ValueError("compatible provider requires compatible_origin")
+        if self.provider != "compatible" and self.compatible_origin is not None:
+            raise ValueError("official provider cannot set compatible_origin")
         if self.thinking_effort not in THINKING_EFFORTS:
             raise ValueError("unsupported thinking effort")
         if self.thinking and self.thinking_effort == "off":
@@ -50,7 +74,7 @@ class ModernAISettings:
 
     @classmethod
     def parse(cls, value: object) -> "ModernAISettings":
-        if not isinstance(value, dict) or set(value) - {"persona", "thinking", "thinking_effort", "compatible_origin"} != _EDITABLE_FIELDS:
+        if not isinstance(value, dict) or set(value) - _OPTIONAL_FIELDS != _EDITABLE_FIELDS:
             raise ValueError("invalid settings fields")
         version = value["schema_version"]
         model = value["model"]
@@ -77,6 +101,31 @@ class ModernAISettings:
                 raise ValueError("invalid persona")
             persona = PersonaConfig(**item)
         origin = validate_origin(value["compatible_origin"]) if "compatible_origin" in value else None
+        raw_provider = value.get("provider")
+        if raw_provider is None:
+            provider: ProviderId = "compatible" if origin else "deepseek"
+        else:
+            if not isinstance(raw_provider, str) or raw_provider not in PROVIDER_IDS:
+                raise ValueError("unsupported provider")
+            provider = raw_provider  # type: ignore[assignment]
+        if provider == "compatible" and origin is None:
+            raise ValueError("compatible provider requires compatible_origin")
+        if provider != "compatible" and origin is not None:
+            raise ValueError("official provider cannot set compatible_origin")
+
+        provider_models: dict[str, str] | None = None
+        if "provider_models" in value and value["provider_models"] is not None:
+            raw_pm = value["provider_models"]
+            if not isinstance(raw_pm, dict) or len(raw_pm) > len(PROVIDER_IDS):
+                raise ValueError("invalid provider_models")
+            cleaned: dict[str, str] = {}
+            for k, v in raw_pm.items():
+                if (not isinstance(k, str) or k not in PROVIDER_IDS
+                        or not isinstance(v, str) or not _MODEL.fullmatch(v)):
+                    raise ValueError("invalid provider_models entry")
+                cleaned[k] = v
+            provider_models = cleaned if cleaned else None
+
         raw_thinking = value.get("thinking")
         if raw_thinking is not None and type(raw_thinking) is not bool:
             raise ValueError("unsupported thinking mode")
@@ -91,9 +140,17 @@ class ModernAISettings:
         else:
             thinking = bool(raw_thinking)
             effort = "medium" if thinking else "off"
-        if thinking and (origin or model not in ("deepseek-flash", "deepseek-v4-pro")):
+        if thinking and not provider_supports_thinking(provider, model):
             raise ValueError("unsupported thinking mode")
-        return cls(version, model, mode, timeout, prompt, persona, origin, thinking, effort)
+        return cls(
+            version, model, mode, timeout, prompt, persona, origin, thinking, effort,
+            provider, provider_models,
+        )
+
+    def resolved_origin(self) -> str:
+        if self.compatible_origin:
+            return self.compatible_origin
+        return OFFICIAL_PROVIDER_ORIGINS[self.provider]
 
     def document(self) -> dict:
         data = asdict(self)
@@ -102,15 +159,17 @@ class ModernAISettings:
         if not self.thinking:
             del data["thinking"]
             del data["thinking_effort"]
+        if not self.provider_models:
+            del data["provider_models"]
         if self.compatible_origin:
             return {**data, "provider": "compatible", "origin": self.compatible_origin}
         del data["compatible_origin"]
-        return {**data, "provider": PROVIDER, "origin": OFFICIAL_API_ORIGIN}
+        return {**data, "provider": self.provider, "origin": OFFICIAL_PROVIDER_ORIGINS[self.provider]}
 
 
 def require_official_origin(config: AppConfig) -> None:
-    """The legacy DPAPI slot belongs only to the official DeepSeek HTTPS origin."""
-    if config.access_method != "api" or config.base_url != OFFICIAL_API_ORIGIN:
+    """Official DPAPI slots belong only to verified official HTTPS origins."""
+    if config.access_method != "api" or config.base_url not in OFFICIAL_PROVIDER_ORIGINS.values():
         raise ConfigError("unsupported API configuration")
 
 
@@ -123,11 +182,23 @@ class SettingsSnapshot:
     def runtime(self) -> AppConfig:
         if self.source == "legacy_invalid":
             raise ConfigError("explicit settings confirmation required")
-        config = replace(self.legacy, model=self.settings.model, work_mode=self.settings.mode,
-                         timeout_seconds=self.settings.timeout_seconds,
-                         compatible_origin=self.settings.compatible_origin, thinking=self.settings.thinking,
-                         thinking_effort=self.settings.thinking_effort,
-                         persona=self.settings.persona or self.legacy.persona)
+        base_url = (
+            OFFICIAL_API_ORIGIN
+            if self.settings.compatible_origin
+            else OFFICIAL_PROVIDER_ORIGINS[self.settings.provider]
+        )
+        config = replace(
+            self.legacy,
+            model=self.settings.model,
+            work_mode=self.settings.mode,
+            timeout_seconds=self.settings.timeout_seconds,
+            base_url=base_url,
+            api_provider=self.settings.provider,
+            compatible_origin=self.settings.compatible_origin,
+            thinking=self.settings.thinking,
+            thinking_effort=self.settings.thinking_effort,
+            persona=self.settings.persona or self.legacy.persona,
+        )
         require_official_origin(config)
         return config
 
@@ -146,6 +217,9 @@ class ModernAISettingsStore:
 
     def credential(self, origin: str) -> BoundCredential:
         return BoundCredential(self._path.parent, origin)
+
+    def provider_credential(self, provider: str) -> ProviderCredential:
+        return ProviderCredential(self._path.parent, provider)
 
     def read(self) -> SettingsSnapshot:
         saved = self._read_saved()
@@ -184,7 +258,8 @@ class ModernAISettingsStore:
             value = json.loads(encoded.decode("utf-8"), object_pairs_hook=_unique_object)
             if not isinstance(value, dict):
                 raise ValueError("invalid settings")
-            origin, provider = value.pop("origin", None), value.pop("provider", None)
+            origin = value.pop("origin", None)
+            provider = value.get("provider")
             parsed = ModernAISettings.parse(value)
             expected = parsed.document()
             if provider != expected["provider"] or origin != expected["origin"]:

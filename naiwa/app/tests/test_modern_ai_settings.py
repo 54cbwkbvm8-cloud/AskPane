@@ -73,6 +73,10 @@ class ModernSettingsContract(unittest.TestCase):
         self.assertEqual(response, {"v": 2, "kind": "settings", "id": 5, "data": {
             **settings, "source": source, "provider": "deepseek", "origin": OFFICIAL,
             "credential": credential,
+            "credentials": {
+                "deepseek": credential, "openai": "missing", "anthropic": "missing",
+                "google": "missing", "compatible": "missing",
+            },
         }})
 
     def test_persona_round_trip_and_invalid_style(self):

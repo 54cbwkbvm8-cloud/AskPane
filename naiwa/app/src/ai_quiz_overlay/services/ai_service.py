@@ -18,6 +18,12 @@ from .modern_ai_settings import ModernAISettings, ModernAISettingsStore, SETTING
 from .persona import apply_persona
 from .provider_execution import ProviderExecution
 from .provider_registry import create_chat_provider
+from .providers import (
+    DEFAULT_MODEL_BY_PROVIDER,
+    OFFICIAL_PROVIDER_ORIGINS,
+    PROVIDER_IDS,
+    provider_supports_vision,
+)
 
 from .deepseek_pricing import estimate_input_cost, load_pricing
 from .m4_attachments import compose_attachment_prompt, parse_selected_attachment, signature
@@ -185,18 +191,20 @@ class AIService:
         kind = frame.get("kind")
         if kind == "shutdown" and _fields(frame, set()):
             reply("closed", id=request_id)
-        elif (kind == "save_key" and self.write_key and (_fields(frame, {"key"}) or _fields(frame, {"key", "target"}))
+        elif (kind == "save_key" and self.write_key
+              and set(frame) - {"target", "provider"} == {"v", "kind", "id", "key"}
               and _text(frame["key"], KEY_LIMIT)):
-            self._save_key(reply, request_id, frame.pop("key").strip(), frame.get("target"))
-        elif kind == "delete_key" and self.delete_key and (_fields(frame, set()) or _fields(frame, {"target"})):
-            self._delete_key(reply, request_id, frame.get("target"))
+            self._save_key(reply, request_id, frame.pop("key").strip(), frame.get("target"), frame.get("provider"))
+        elif (kind == "delete_key" and self.delete_key
+              and set(frame) - {"target", "provider"} == {"v", "kind", "id"}):
+            self._delete_key(reply, request_id, frame.get("target"), frame.get("provider"))
         elif self.settings is not None and (
             (kind in ("settings_get", "settings_reset") and _fields(frame, set()))
             or (kind == "settings_update" and _fields(frame, {"settings"}))
         ):
             self._settings(reply, request_id, kind, frame.get("settings"))
-        elif kind == "test_connection" and _fields(frame, set()):
-            self._test_connection(reply, request_id)
+        elif kind == "test_connection" and set(frame) - {"provider", "model", "target"} == {"v", "kind", "id"}:
+            self._test_connection(reply, request_id, frame.get("provider"), frame.get("model"), frame.get("target"))
         elif kind in ("health", "config", "capabilities") and _fields(frame, set()):
             self._status(reply, request_id)
         elif kind == "preview_attachment" and _fields(frame, {"path"}) and _text(frame["path"], 16 * 1024):
@@ -208,46 +216,86 @@ class AIService:
             reply("rejected", id=request_id, code="bad_input")
         return 0
 
+    def _base_url_for(self, provider: str) -> str:
+        return OFFICIAL_PROVIDER_ORIGINS[provider]
+
     def _configuration(self) -> tuple[AppConfig, str | None]:
         if self.settings is None:
             return self.read_config(), None
         snapshot = self.settings.read()
         return snapshot.runtime(), snapshot.settings.system_prompt
 
-    def _credential(self, config: AppConfig) -> str | None:
+    def _check_origin(self, config: AppConfig) -> None:
         if self.settings is not None:
             require_official_origin(config)
-        if config.compatible_origin:
-            if not self.settings:
+
+    def _credential(self, config: AppConfig) -> str | None:
+        self._check_origin(config)
+        provider = getattr(config, "api_provider", "deepseek")
+        if config.compatible_origin or provider == "compatible":
+            if not self.settings or not config.compatible_origin:
                 raise CredentialError("no bound credential store")
             key = self.settings.credential(config.compatible_origin).load()
+        elif provider in ("openai", "anthropic", "google"):
+            if not self.settings:
+                raise CredentialError("no bound credential store")
+            key = self.settings.provider_credential(provider).load()
         else:
             key = self.read_key()
         if key is not None and not _valid_key(key):
             raise CredentialError("invalid stored API key")
         return key
 
-    def _has_key(self, origin: str | None) -> bool:
-        if origin:
-            return bool(self.settings and self.settings.credential(origin).path.is_file())
+    def _has_key(self, origin: str | None, provider: str = "deepseek") -> bool:
+        if origin or provider == "compatible":
+            return bool(origin and self.settings and self.settings.credential(origin).path.is_file())
+        if provider in ("openai", "anthropic", "google"):
+            return bool(self.settings and self.settings.provider_credential(provider).path.is_file())
         return self.key_exists()
 
-    def _save_key(self, reply: Callable, request_id: int, key: str, target=None) -> None:
+    def _credentials_map(self, compatible_origin: str | None) -> dict[str, str]:
+        return {
+            "deepseek": "configured" if self._has_key(None, "deepseek") else "missing",
+            "openai": "configured" if self._has_key(None, "openai") else "missing",
+            "anthropic": "configured" if self._has_key(None, "anthropic") else "missing",
+            "google": "configured" if self._has_key(None, "google") else "missing",
+            "compatible": "configured" if self._has_key(compatible_origin, "compatible") else "missing",
+        }
+
+    def _save_key(self, reply: Callable, request_id: int, key: str, target=None, provider=None) -> None:
         if not _valid_key(key):
             reply("rejected", id=request_id, code="bad_input")
+            return
+        if provider is not None and (not isinstance(provider, str) or provider not in PROVIDER_IDS):
+            reply("rejected", id=request_id, code="bad_input")
+            return
+        resolved = provider or ("compatible" if target is not None else "deepseek")
+        if resolved in ("openai", "anthropic", "google"):
+            if target is not None or self.settings is None:
+                reply("rejected", id=request_id, code="bad_input")
+                return
+            try:
+                self.settings.provider_credential(resolved).save(key)
+            except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
+                reply("rejected", id=request_id, code="credential_error")
+            else:
+                reply("saved", id=request_id)
             return
         if self.settings is not None:
             try:
                 config, _ = self._configuration()
-                if target != config.compatible_origin:
+                if resolved == "compatible":
+                    if target != config.compatible_origin:
+                        raise ValueError("target changed")
+                elif provider is None and target != config.compatible_origin:
                     raise ValueError("target changed")
             except (ValueError, OSError, RuntimeError):
                 reply("rejected", id=request_id, code="config_error")
                 return
         try:
-            if target and self.settings:
+            if resolved == "compatible" and target and self.settings:
                 self.settings.credential(target).save(key)
-            elif target is None:
+            elif resolved == "deepseek" and target is None:
                 self.write_key(key)
             else:
                 raise CredentialError("target changed")
@@ -256,16 +304,26 @@ class AIService:
         else:
             reply("saved", id=request_id)
 
-    def _delete_key(self, reply: Callable, request_id: int, target=None) -> None:
+    def _delete_key(self, reply: Callable, request_id: int, target=None, provider=None) -> None:
+        if provider is not None and (not isinstance(provider, str) or provider not in PROVIDER_IDS):
+            reply("rejected", id=request_id, code="bad_input")
+            return
+        resolved = provider or ("compatible" if target is not None else "deepseek")
         try:
-            if self.settings and target != self.settings.read().settings.compatible_origin:
-                raise CredentialError("target changed")
-            if target and self.settings:
+            if resolved in ("openai", "anthropic", "google"):
+                if target is not None or self.settings is None:
+                    raise CredentialError("invalid provider target")
+                self.settings.provider_credential(resolved).delete()
+            elif resolved == "compatible":
+                if not self.settings or not target or target != self.settings.read().settings.compatible_origin:
+                    raise CredentialError("target changed")
                 self.settings.credential(target).delete()
-            elif target is None:
-                self.delete_key()
             else:
-                raise CredentialError("target changed")
+                if target is not None:
+                    raise CredentialError("target changed")
+                if provider is None and self.settings and self.settings.read().settings.compatible_origin is not None:
+                    raise CredentialError("target changed")
+                self.delete_key()
         except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
             reply("rejected", id=request_id, code="credential_error")
         else:
@@ -284,8 +342,13 @@ class AIService:
             else:
                 self.settings.write(updated)
                 settings, source = updated, "saved"
-            credential = "configured" if self._has_key(settings.compatible_origin) else "missing"
-            data = {**settings.document(), "source": source, "credential": credential}
+            credential = "configured" if self._has_key(settings.compatible_origin, settings.provider) else "missing"
+            data = {
+                **settings.document(),
+                "source": source,
+                "credential": credential,
+                "credentials": self._credentials_map(settings.compatible_origin),
+            }
         except (OSError, RuntimeError):
             reply("rejected", id=request_id, code="config_error")
         else:
@@ -295,22 +358,52 @@ class AIService:
         try:
             config, _ = self._configuration()
             provider = create_chat_provider(config.access_method)
+            api_provider = getattr(config, "api_provider", "deepseek")
+            if config.compatible_origin:
+                api_provider = "compatible"
             reply("ready", id=request_id, data={
-                "credential": "configured" if self._has_key(config.compatible_origin) else "missing",
+                "credential": "configured" if self._has_key(config.compatible_origin, api_provider) else "missing",
+                "credentials": self._credentials_map(config.compatible_origin),
+                "provider": api_provider,
                 "model": config.model,
                 "mode": config.work_mode,
                 "thinking_effort": config.thinking_effort,
                 "streaming": provider.capabilities.streaming,
                 **({"compatible_origin": config.compatible_origin} if config.compatible_origin else {}),
-                "images": not config.compatible_origin and provider.capabilities.images and provider.image_support_error(config.model) is None,
+                "images": (
+                    not config.compatible_origin
+                    and provider.capabilities.images
+                    and provider_supports_vision(api_provider, config.model)
+                ),
                 "timeout_seconds": config.timeout_seconds,
             })
         except (ValueError, OSError, RuntimeError):
             reply("rejected", id=request_id, code="config_error")
 
-    def _test_connection(self, reply: Callable, request_id: int) -> None:
+    def _test_connection(self, reply: Callable, request_id: int, provider_override=None, model_override=None, target_override=None) -> None:
+        if provider_override is not None and (not isinstance(provider_override, str) or provider_override not in PROVIDER_IDS):
+            reply("rejected", id=request_id, code="bad_input")
+            return
+        if model_override is not None and (not isinstance(model_override, str) or not model_override.strip() or len(model_override) > 128):
+            reply("rejected", id=request_id, code="bad_input")
+            return
         try:
             config, _ = self._configuration()
+            if provider_override is not None:
+                if provider_override == "compatible":
+                    origin = target_override or config.compatible_origin
+                    if not origin or origin != config.compatible_origin:
+                        raise ValueError("compatible target mismatch")
+                    config = replace(config, api_provider="compatible", compatible_origin=origin,
+                                     model=model_override or config.model)
+                else:
+                    config = replace(
+                        config,
+                        api_provider=provider_override,
+                        base_url=self._base_url_for(provider_override),
+                        compatible_origin=None,
+                        model=model_override or DEFAULT_MODEL_BY_PROVIDER[provider_override],
+                    )
             provider = create_chat_provider(config.access_method)
             key = self._credential(config)
         except (CredentialError, UnsupportedPlatformError):
@@ -326,8 +419,8 @@ class AIService:
             reply("rejected", id=request_id, code="credential_missing")
             return
 
-        probe = replace(config, thinking=False, timeout_seconds=min(config.timeout_seconds, TEST_TIMEOUT))
-        request = ChatRequest(probe, key, [{"role": "user", "content": "Reply with OK."}], max_tokens=1)
+        probe = replace(config, thinking=False, thinking_effort="off", timeout_seconds=min(config.timeout_seconds, TEST_TIMEOUT))
+        request = ChatRequest(probe, key, [{"role": "user", "content": "Reply with OK."}], max_tokens=16 if probe.api_provider in ("anthropic", "google", "openai") else 1)
         received = 0
 
         def limit_response(text: str) -> None:
@@ -405,7 +498,8 @@ class AIService:
             reply("failed", **identity, code="credential_missing")
             return
 
-        if picture and (config.compatible_origin or not provider.capabilities.images or provider.image_support_error(config.model)):
+        api_provider = "compatible" if config.compatible_origin else getattr(config, "api_provider", "deepseek")
+        if picture and (config.compatible_origin or not provider.capabilities.images or not provider_supports_vision(api_provider, config.model)):
             reply("failed", **identity, code="unsupported_model")
             return
         invalid_control = Event()

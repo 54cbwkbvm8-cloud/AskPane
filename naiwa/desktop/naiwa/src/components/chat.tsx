@@ -1,7 +1,8 @@
 import { DropdownMenu as RadixMenu } from 'radix-ui'
 import { lazy, memo, Suspense, useLayoutEffect, useRef, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useI18n } from '../design/i18n'
-import type { ThinkingEffort } from '../desktop/api'
+import { officialProviders, providerForKnownModel, type ProviderModelOption } from '../design/providers'
+import type { AiProvider, ProviderCredentials, ThinkingEffort } from '../desktop/api'
 import type { Message } from '../state/conversation'
 import { Avatar, Button, IconButton, Textarea } from './ui/controls'
 import { LoadingIndicator } from './ui/status'
@@ -103,63 +104,36 @@ export function ScrollToBottom({ onClick }: { onClick: () => void }) {
 export type WorkMode = 'quiz' | 'global_assistant'
 export type ComposerMode = 'chat' | 'local_computer' | 'cloud_computer'
 
-export type ComposerModelOption = {
-  id: string
-  label: string
-  detailZh: string
-  detailEn: string
-  provider: string
-  preview?: boolean
-}
+export type ComposerModelOption = ProviderModelOption
 
-export const connectedDeepSeekModels: ComposerModelOption[] = [
-  { id: 'deepseek-flash', label: 'deepseek-flash', detailZh: 'DeepSeek-V4.1-Flash · 快速响应 · 支持图文', detailEn: 'DeepSeek-V4.1-Flash · Fast · Vision', provider: 'DeepSeek' },
-  { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro', detailZh: 'DeepSeek-V4-Pro · 旗舰深度推理 · 纯文本', detailEn: 'DeepSeek-V4-Pro · Flagship reasoning · Text', provider: 'DeepSeek' },
-]
+export const connectedDeepSeekModels: ComposerModelOption[] = officialProviders[0].models
 
-export const previewModelGroups: { provider: string; items: ComposerModelOption[] }[] = [
-  {
-    provider: 'OpenAI',
-    items: [
-      { id: 'gpt-6.3-astra', label: 'gpt-6.3-astra', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'OpenAI', preview: true },
-      { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol', detailZh: '均衡主力 · 多模态', detailEn: 'Balanced flagship · Multimodal', provider: 'OpenAI', preview: true },
-      { id: 'gpt-6-luna', label: 'gpt-6-luna', detailZh: '轻量高速', detailEn: 'Lightweight & fast', provider: 'OpenAI', preview: true },
-    ],
-  },
-  {
-    provider: 'Anthropic',
-    items: [
-      { id: 'claude-fable-5-2', label: 'claude-fable-5-2', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'Anthropic', preview: true },
-      { id: 'claude-opus-5-6', label: 'claude-opus-5-6', detailZh: '复杂知识与编码', detailEn: 'Complex knowledge & coding', provider: 'Anthropic', preview: true },
-      { id: 'claude-sonnet-5-6', label: 'claude-sonnet-5-6', detailZh: '速度与智能均衡', detailEn: 'Balanced speed & intelligence', provider: 'Anthropic', preview: true },
-      { id: 'claude-haiku-5-5', label: 'claude-haiku-5-5', detailZh: '极速轻量', detailEn: 'Ultra-fast lightweight', provider: 'Anthropic', preview: true },
-    ],
-  },
-  {
-    provider: 'Google',
-    items: [
-      { id: 'gemini-4-carbon', label: 'gemini-4-carbon', detailZh: '旗舰深度推理', detailEn: 'Flagship deep reasoning', provider: 'Google', preview: true },
-      { id: 'gemini-4-neon', label: 'gemini-4-neon', detailZh: '高性能均衡 · 多模态', detailEn: 'High-perf balanced · Multimodal', provider: 'Google', preview: true },
-      { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen', detailZh: '高速轻量执行', detailEn: 'Fast lightweight execution', provider: 'Google', preview: true },
-    ],
-  },
-]
+export const previewModelGroups: { provider: string; providerId: AiProvider; items: ComposerModelOption[] }[] = officialProviders
+  .slice(1)
+  .map(spec => ({ provider: spec.nameEn, providerId: spec.id, items: spec.models }))
 
 export const previewModelOptions: ComposerModelOption[] = previewModelGroups.flatMap(group => group.items)
 
-function buildConnectedModels(activeModel?: string, compatibleOrigin?: string) {
-  const connected: ComposerModelOption[] = []
-  if (compatibleOrigin && activeModel) {
+function buildProviderGroups(activeProvider: AiProvider, activeModel?: string, compatibleOrigin?: string) {
+  const groups: { providerId: AiProvider; label: string; items: ComposerModelOption[] }[] = []
+  if (compatibleOrigin) {
     let host = '兼容服务'
     try { host = new URL(compatibleOrigin).hostname } catch { /* fallback */ }
-    connected.push({ id: activeModel, label: activeModel, detailZh: `当前兼容服务 · ${host}`, detailEn: `Compatible service · ${host}`, provider: host })
-  } else {
-    connected.push(...connectedDeepSeekModels)
-    if (activeModel && !connected.some(item => item.id === activeModel)) {
-      connected.unshift({ id: activeModel, label: activeModel, detailZh: '当前已配置模型', detailEn: 'Configured model', provider: 'DeepSeek' })
-    }
+    const modelId = activeProvider === 'compatible' && activeModel ? activeModel : 'custom-model'
+    groups.push({
+      providerId: 'compatible',
+      label: host,
+      items: [{ id: modelId, label: modelId, detailZh: `兼容服务 · ${host}`, detailEn: `Compatible · ${host}`, provider: 'compatible' }],
+    })
   }
-  return connected
+  for (const spec of officialProviders) {
+    const items = [...spec.models]
+    if (activeProvider === spec.id && activeModel && !items.some(item => item.id === activeModel)) {
+      items.unshift({ id: activeModel, label: activeModel, detailZh: '当前自定义模型', detailEn: 'Configured model', provider: spec.id })
+    }
+    groups.push({ providerId: spec.id, label: spec.nameEn, items })
+  }
+  return groups
 }
 
 type ComposerProps = {
@@ -181,10 +155,11 @@ type ComposerProps = {
   onComposerModeChange?: (mode: ComposerMode) => void
   selectedModel?: string
   activeModel?: string
+  activeProvider?: AiProvider
+  credentials?: ProviderCredentials
   compatibleOrigin?: string
   modelPending?: boolean
-  previewModelActive?: boolean
-  onModelSelect?: (model: string, preview: boolean) => void
+  onModelSelect?: (model: string, provider: AiProvider) => void
   onManageModels?: () => void
   thinkingEffort?: ThinkingEffort
   thinkingPending?: boolean
@@ -197,7 +172,7 @@ function PendingTool({ label, icon }: { label: string; icon: IconName }) {
 }
 
 export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children,
-  composerMode = 'chat', onComposerModeChange, selectedModel, activeModel, compatibleOrigin, modelPending = false, previewModelActive = false, onModelSelect, onManageModels,
+  composerMode = 'chat', onComposerModeChange, selectedModel, activeModel, activeProvider = 'deepseek', credentials, compatibleOrigin, modelPending = false, onModelSelect, onManageModels,
   thinkingEffort = 'off', thinkingPending = false, thinkingSupported = true, onThinkingChange }: ComposerProps) {
   const { t, isEn } = useI18n()
   const form = useRef<HTMLFormElement>(null)
@@ -230,12 +205,10 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
   ]
   const currentModeChoice = modeChoices.find(item => item.value === composerMode) ?? modeChoices[0]
 
-  const connectedModels = buildConnectedModels(activeModel, compatibleOrigin)
-  const connectedLabel = compatibleOrigin ? t('model.connectedCompatible') : t('model.connectedDeepSeek')
+  const providerGroups = buildProviderGroups(activeProvider, activeModel, compatibleOrigin)
   const displayModel = selectedModel || activeModel || 'deepseek-flash'
-  const modelTooltip = previewModelActive
-    ? `${displayModel} (${t('model.previewNotice')})`
-    : displayModel
+  const selectedRadioKey = `${activeProvider}::${displayModel}`
+  const isConfigured = (provider: AiProvider) => !credentials || credentials[provider] === 'configured'
 
   const thinkingChoices: { value: ThinkingEffort; label: string; description: string }[] = [
     { value: 'off', label: t('thinking.off'), description: t('thinking.offDesc') },
@@ -298,40 +271,50 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
 
           <RadixMenu.Root>
             <RadixMenu.Trigger asChild>
-              <Button type="button" variant="ghost" className="composer-select composer-model-btn" aria-label={t('model.buttonAria')} disabled={busy || modelPending} title={modelTooltip}>
+              <Button type="button" variant="ghost" className="composer-select composer-model-btn" aria-label={t('model.buttonAria')} disabled={busy || modelPending} title={displayModel}>
                 <span className="composer-model-name">{displayModel}</span>
-                {previewModelActive && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
                 <Icon name="down" />
               </Button>
             </RadixMenu.Trigger>
             <RadixMenu.Portal>
               <RadixMenu.Content className="ui-popover composer-menu composer-model-menu" side="top" align="start" sideOffset={8} collisionPadding={12}>
                 <div className="composer-model-scroll">
-                  <RadixMenu.RadioGroup value={displayModel} onValueChange={value => {
-                    const isPreview = previewModelOptions.some(item => item.id === value)
-                    onModelSelect?.(value, isPreview)
+                  <RadixMenu.RadioGroup value={selectedRadioKey} onValueChange={value => {
+                    const sep = value.indexOf('::')
+                    if (sep > 0) {
+                      const prov = value.slice(0, sep) as AiProvider
+                      const id = value.slice(sep + 2)
+                      onModelSelect?.(id, prov)
+                    } else {
+                      const guessed = providerForKnownModel(value) ?? activeProvider
+                      onModelSelect?.(value, guessed)
+                    }
                   }}>
-                    <RadixMenu.Label className="composer-menu-label">{connectedLabel}</RadixMenu.Label>
-                    {connectedModels.map(item => <RadixMenu.RadioItem key={item.id} value={item.id} className="ui-menu-item composer-menu-item">
-                      <span className="composer-item-copy"><strong>{item.label}</strong><small>{isEn ? item.detailEn : item.detailZh}</small></span>
-                      <span className="composer-item-check" aria-hidden="true">{displayModel === item.id && <Icon name="check" />}</span>
-                    </RadixMenu.RadioItem>)}
-                    <RadixMenu.Label className="composer-menu-label composer-menu-label-spaced">{t('model.previewHeader')}</RadixMenu.Label>
-                    {previewModelGroups.map(group => <RadixMenu.Group key={group.provider}>
-                      <RadixMenu.Label className="composer-provider-label">{group.provider}</RadixMenu.Label>
-                      {group.items.map(item => <RadixMenu.RadioItem key={item.id} value={item.id} className="ui-menu-item composer-menu-item">
-                        <span className="composer-item-copy">
-                          <span className="composer-item-title"><strong>{item.label}</strong><span className="composer-preview-pill">{t('mode.previewBadge')}</span></span>
-                          <small>{isEn ? item.detailEn : item.detailZh}</small>
-                        </span>
-                        <span className="composer-item-check" aria-hidden="true">{displayModel === item.id && <Icon name="check" />}</span>
-                      </RadixMenu.RadioItem>)}
-                    </RadixMenu.Group>)}
+                    {providerGroups.map((group, idx) => {
+                      const configured = isConfigured(group.providerId)
+                      return <RadixMenu.Group key={group.providerId}>
+                        <RadixMenu.Label className={`composer-provider-header${idx > 0 ? ' composer-menu-label-spaced' : ''}`}>
+                          <span className="composer-provider-label-inline">{group.label}</span>
+                          {credentials && <span className={`composer-cred-pill${configured ? ' is-ready' : ''}`}>
+                            {configured ? t('model.keyConfigured') : t('model.keyMissing')}
+                          </span>}
+                        </RadixMenu.Label>
+                        {group.items.map(item => {
+                          const radioVal = `${group.providerId}::${item.id}`
+                          const checked = selectedRadioKey === radioVal
+                          return <RadixMenu.RadioItem key={radioVal} value={radioVal} className="ui-menu-item composer-menu-item">
+                            <span className="composer-item-copy">
+                              <span className="composer-item-title"><strong>{item.label}</strong></span>
+                              <small>{isEn ? item.detailEn : item.detailZh}</small>
+                            </span>
+                            <span className="composer-item-check" aria-hidden="true">{checked && <Icon name="check" />}</span>
+                          </RadixMenu.RadioItem>
+                        })}
+                      </RadixMenu.Group>
+                    })}
                   </RadixMenu.RadioGroup>
                 </div>
-                <p className="composer-preview-note" data-active={previewModelActive || undefined}>
-                  {t('model.previewNotice')}
-                </p>
+                <p className="composer-preview-note">{t('model.previewNotice')}</p>
                 {onManageModels && <div className="composer-menu-footer">
                   <RadixMenu.Item className="ui-menu-item composer-manage-item" onSelect={onManageModels}>
                     <span>{t('model.manage')}</span><Icon name="chevron" />

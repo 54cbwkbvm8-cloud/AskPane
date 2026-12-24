@@ -14,8 +14,10 @@ import { Badge, Button, Input, Switch, Textarea } from '../components/ui/control
 import { AlertDialog, SegmentedControl } from '../components/ui/surfaces'
 import {
   configureAi, getWindowOptions, native, performPet, safeMessage, saveAiKey, saveWindowOpacity, updateWindow,
-  type Persona, type AiSettings, type AiSettingsInput, type AiStatus, type PetAction, type PetStatus, type ThinkingEffort, type WindowAction,
+  type AiProvider, type AiSettings, type AiSettingsInput, type AiStatus, type CredentialState, type Persona,
+  type PetAction, type PetStatus, type ThinkingEffort, type WindowAction,
 } from '../desktop/api'
+import { allProviderTabs, getProviderSpec, providerLabel, providerSupportsThinking } from '../design/providers'
 import type { Emphasis, LanguagePreference, Theme } from '../design/theme'
 import type { MemoryAction, MemorySnapshot } from '../state/memory'
 import { MemorySettings } from './memory-settings'
@@ -23,6 +25,7 @@ import { ShortcutSettings } from './shortcut-settings'
 
 type SettingsProps = {
   startCategory?: string
+  initialAiProvider?: AiProvider
   theme: Theme
   setTheme: (theme: Theme) => void
   language?: LanguagePreference
@@ -56,6 +59,7 @@ const fontOptions = [90, 100, 110, 120].map(value => ({ value: String(value), la
 const aiOrigin = 'https://api.deepseek.com'
 
 type AiDraft = Pick<AiSettingsInput, 'model' | 'mode'> & {
+  provider: AiProvider
   timeout: string
   prompt: string
   persona?: Persona
@@ -68,6 +72,16 @@ function requireSettings(result: AiSettings | null) {
   return result
 }
 
+function savedProviderOf(settings: AiSettings): AiProvider {
+  if (settings.compatible_origin) return 'compatible'
+  return settings.provider ?? 'deepseek'
+}
+
+function credentialForProvider(settings: AiSettings, provider: AiProvider): CredentialState {
+  if (settings.credentials && provider in settings.credentials) return settings.credentials[provider]
+  return provider === savedProviderOf(settings) ? settings.credential : 'missing'
+}
+
 function effortFromSettings(settings: AiSettings): ThinkingEffort {
   if (settings.thinking_effort === 'off' || settings.thinking_effort === 'low' || settings.thinking_effort === 'medium' || settings.thinking_effort === 'high') {
     return settings.thinking_effort
@@ -75,11 +89,21 @@ function effortFromSettings(settings: AiSettings): ThinkingEffort {
   return settings.thinking ? 'medium' : 'off'
 }
 
-function draftFor(settings: AiSettings): AiDraft {
+function draftFor(settings: AiSettings, overrideProvider?: AiProvider): AiDraft {
+  const savedProvider = savedProviderOf(settings)
+  const provider = overrideProvider ?? savedProvider
+  const spec = getProviderSpec(provider)
+  const model = provider === savedProvider
+    ? settings.model
+    : settings.provider_models?.[provider] ?? spec?.defaultModel ?? ''
+  const address = provider === 'compatible'
+    ? (settings.compatible_origin ?? '')
+    : (spec?.origin ?? aiOrigin)
   return {
-    address: settings.compatible_origin ?? aiOrigin,
+    provider,
+    address,
     thinkingEffort: effortFromSettings(settings),
-    model: settings.model,
+    model,
     mode: settings.mode,
     timeout: String(settings.timeout_seconds),
     prompt: settings.system_prompt ?? '',
@@ -87,8 +111,9 @@ function draftFor(settings: AiSettings): AiDraft {
   }
 }
 
-function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinkingEffortSync }: {
+function AiPreferences({ category, initialProvider, aiStatus, thinkingEffort, onSaved, onThinkingEffortSync }: {
   category: 'models' | 'modes'
+  initialProvider?: AiProvider
   aiStatus: AiStatus | null
   thinkingEffort?: ThinkingEffort
   onSaved: (credential: AiStatus['credential']) => void
@@ -100,6 +125,7 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const appliedInitial = useRef(false)
   const models = category === 'models'
 
   useEffect(() => {
@@ -108,10 +134,12 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
     void configureAi({ kind: 'get' }).then(requireSettings).then(result => {
       if (!active) return
       setSettings(result)
-      setDraft(draftFor(result))
+      const override = !appliedInitial.current ? initialProvider : undefined
+      appliedInitial.current = true
+      setDraft(draftFor(result, override))
     }).catch(error => { if (active) setNotice(safeMessage(error)) })
     return () => { active = false }
-  }, [attempt, aiStatus?.model, aiStatus?.thinking_effort])
+  }, [attempt, initialProvider, aiStatus?.model, aiStatus?.provider, aiStatus?.thinking_effort])
 
   async function perform(operation: () => Promise<void>) {
     setWorking(true)
@@ -142,7 +170,7 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
   ]
 
   if (!native) return <SettingsSection title={models ? t('settings.ai.serviceSection') : t('settings.ai.styleSection')}>
-    <SettingsRow title={models ? 'DeepSeek 官方 API' : t('settings.ai.modeRowTitle')} description={models ? aiOrigin : t('mode.chat')} />
+    <SettingsRow title={models ? 'DeepSeek / OpenAI / Anthropic / Google' : t('settings.ai.modeRowTitle')} description={models ? aiOrigin : t('mode.chat')} />
     {models && <SettingsRow title={t('settings.ai.thinkingTitle')} description={t('settings.ai.thinkingDesc')}>
       <SegmentedControl label={t('settings.ai.thinkingTitle')} value={thinkingEffort ?? 'off'} options={thinkingOptions}
         onValueChange={value => onThinkingEffortSync?.(value as ThinkingEffort)} />
@@ -158,19 +186,44 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
 
   const saved = settings
   const current = draft
+  const savedProvider = savedProviderOf(saved)
   const endpoint = current.address.trim().replace(/\/$/, '').toLowerCase()
-  const custom = endpoint !== aiOrigin
-  const canThink = !custom && ['deepseek-flash', 'deepseek-v4-pro'].includes(current.model)
-  const changedTarget = endpoint !== saved.origin
-  const label = saved.compatible_origin ? (isEn ? 'Compatible' : '兼容服务') : 'DeepSeek'
-  const unsupported = changedTarget || saved.source === 'legacy_invalid'
-  const credentialConfigured = saved.credential === 'configured'
-  const settingSummary = changedTarget ? '先保存服务地址，再单独配置该地址的 Key。已有凭据不会转移。' : unsupported ? '旧配置无法安全读取。请保存此处的设置或恢复默认后再连接。'
-    : saved.source === 'legacy' ? '当前值来自旧版。保存后将使用新版设置文件。' : (isEn ? 'Changes apply to subsequent requests.' : '更改将在之后的请求中生效。')
+  const typedCustomOnDeepseek = current.provider === 'deepseek' && endpoint !== aiOrigin
+  const effectiveProvider: AiProvider = typedCustomOnDeepseek ? 'compatible' : current.provider
+  const custom = effectiveProvider === 'compatible'
+  const spec = getProviderSpec(effectiveProvider)
+  const targetOrigin = custom ? endpoint : (spec?.origin ?? aiOrigin)
+  const canThink = !custom && providerSupportsThinking(effectiveProvider, current.model)
+  const changedTarget = custom ? endpoint !== (saved.compatible_origin ?? '') : false
+  const label = typedCustomOnDeepseek ? 'DeepSeek' : providerLabel(effectiveProvider, isEn)
+  const unsupported = changedTarget || saved.source === 'legacy_invalid' || (custom && !saved.compatible_origin)
+  const credentialConfigured = !changedTarget && credentialForProvider(saved, effectiveProvider) === 'configured'
+  const isActiveProvider = effectiveProvider === savedProvider
+  const settingSummary = changedTarget ? (isEn ? 'Save the endpoint first, then configure its key separately. Existing keys are not transferred.' : '先保存服务地址，再单独配置该地址的 Key。已有凭据不会转移。')
+    : unsupported ? (isEn ? 'Save a valid configuration before connecting.' : '旧配置无法安全读取或尚未保存兼容地址。请先保存此处的设置或恢复默认。')
+    : saved.source === 'legacy' ? (isEn ? 'Loaded from legacy config; saving upgrades to the new format.' : '当前值来自旧版。保存后将使用新版设置文件。')
+    : !isActiveProvider ? (isEn ? 'Saving switches the active default provider & model to this tab.' : '保存后将把当前默认服务切换为此厂商与模型；上方凭据也可单独预先保存。')
+    : (isEn ? 'Changes apply to subsequent requests.' : '更改将在之后的请求中生效。')
 
   const persona: Persona = current.persona ?? { strength: 'light', style: 'classmate', prompt: '' }
   function update<K extends keyof AiDraft>(field: K, value: AiDraft[K]) {
     setDraft(previous => previous && { ...previous, [field]: value })
+  }
+
+  function selectProviderTab(nextProvider: AiProvider) {
+    if (working) return
+    setNotice('')
+    setDraft(previous => {
+      if (!previous) return previous
+      const nextSpec = getProviderSpec(nextProvider)
+      const nextModel = nextProvider === savedProvider
+        ? saved.model
+        : saved.provider_models?.[nextProvider] ?? nextSpec?.defaultModel ?? ''
+      const nextAddress = nextProvider === 'compatible'
+        ? (saved.compatible_origin ?? '')
+        : (nextSpec?.origin ?? aiOrigin)
+      return { ...previous, provider: nextProvider, model: nextModel, address: nextAddress }
+    })
   }
 
   function saveSettings(event: FormEvent<HTMLFormElement>) {
@@ -196,7 +249,7 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
     }
     const effectiveEffort: ThinkingEffort = canThink ? current.thinkingEffort : 'off'
     const next: AiSettingsInput = {
-      ...(custom ? { compatible_origin: endpoint } : {}),
+      ...(custom ? { compatible_origin: endpoint } : effectiveProvider !== 'deepseek' ? { provider: effectiveProvider } : {}),
       ...(effectiveEffort !== 'off' ? { thinking: true, thinking_effort: effectiveEffort } : {}),
       schema_version: 1,
       model: current.model,
@@ -218,26 +271,63 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
     if (key.length > 512 || !/^[!-~]+$/.test(key)) { setNotice('API Key 只接受无空格的可打印字符。'); return }
     void perform(async () => {
       if (changedTarget || unsupported) return
-      if (saved.compatible_origin) await saveAiKey(key, saved.compatible_origin)
-      else await saveAiKey(key)
-      setSettings(previous => previous && { ...previous, credential: 'configured' })
+      if (effectiveProvider === 'compatible') await saveAiKey(key, saved.compatible_origin!)
+      else if (effectiveProvider === 'deepseek') await saveAiKey(key)
+      else await saveAiKey(key, undefined, effectiveProvider)
+      setSettings(previous => previous && {
+        ...previous,
+        ...(effectiveProvider === savedProvider ? { credential: 'configured' } : {}),
+        credentials: {
+          deepseek: credentialForProvider(previous, 'deepseek'),
+          openai: credentialForProvider(previous, 'openai'),
+          anthropic: credentialForProvider(previous, 'anthropic'),
+          google: credentialForProvider(previous, 'google'),
+          compatible: credentialForProvider(previous, 'compatible'),
+          [effectiveProvider]: 'configured',
+        },
+      })
       setNotice(isEn ? 'API key encrypted and saved.' : 'API Key 已加密保存。')
-      onSaved('configured')
+      onSaved(effectiveProvider === savedProvider ? 'configured' : saved.credential)
     })
   }
 
   return <>
     <SettingsSection title={models ? t('settings.ai.serviceSection') : t('settings.ai.styleSection')}>
-      {models && <SettingsRow title={saved.compatible_origin ? (isEn ? 'OpenAI Compatible API' : 'OpenAI 兼容接口') : (isEn ? 'DeepSeek Official API' : 'DeepSeek 官方 API')} description={saved.origin}>
-        <Badge>{saved.compatible_origin ? (isEn ? 'Text only' : '仅文字') : (isEn ? 'Official' : '官方')}</Badge>
+      {models && <div className="provider-tabs" role="tablist" aria-label={t('settings.ai.providerTabsAria')}>
+        {allProviderTabs.map(tab => {
+          const ready = credentialForProvider(saved, tab.id) === 'configured'
+          const selected = current.provider === tab.id
+          return <button key={tab.id} type="button" role="tab" aria-selected={selected} className="provider-tab"
+            data-active={selected || undefined} disabled={working} onClick={() => selectProviderTab(tab.id)}>
+            <span className="provider-dot" data-ready={ready || undefined} aria-hidden="true" />
+            <span>{isEn ? tab.nameEn : tab.nameZh}</span>
+            {savedProvider === tab.id && <Badge>{t('settings.ai.activeBadge')}</Badge>}
+          </button>
+        })}
+      </div>}
+      {models && <SettingsRow
+        title={custom ? (isEn ? 'OpenAI Compatible API' : 'OpenAI 兼容接口') : (isEn ? `${providerLabel(effectiveProvider, true)} Official API` : `${providerLabel(effectiveProvider, false)} 官方 API`)}
+        description={targetOrigin || (isEn ? 'Enter public HTTPS endpoint below' : '请在下方填写公网 HTTPS 服务地址')}>
+        <Badge>{custom ? (isEn ? 'Text only' : '仅文字') : (isEn ? 'Official' : '官方')}</Badge>
       </SettingsRow>}
       <form onSubmit={saveSettings} noValidate>
         {models ? <>
-          <SettingsRow id="ai-address" title={isEn ? 'API Endpoint' : 'API 地址'} description={isEn ? 'Compatible services require a public HTTPS domain (optional /v1).' : '兼容服务仅支持公网 HTTPS 域名，可带 /v1。对话上下文也会发送给该服务，切换前建议新建会话。'}>
+          {(current.provider === 'deepseek' || current.provider === 'compatible') && <SettingsRow id="ai-address" title={isEn ? 'API Endpoint' : 'API 地址'} description={isEn ? 'Compatible services require a public HTTPS domain (optional /v1).' : '兼容服务仅支持公网 HTTPS 域名，可带 /v1。对话上下文也会发送给该服务，切换前建议新建会话。'}>
             <Input aria-labelledby="ai-address" autoComplete="off" spellCheck={false} maxLength={260}
+              placeholder="https://compatible.example.org/v1"
               value={current.address} disabled={working} onChange={event => update('address', event.target.value)} />
-          </SettingsRow>
-          <SettingsRow id="setting-ai-model" title={isEn ? 'Model ID' : '模型名称'} description={custom ? (isEn ? 'Enter provider text model ID.' : '填写服务商的文本模型 ID。') : 'deepseek-flash 支持图片，deepseek-v4-pro 仅文字。'}>
+          </SettingsRow>}
+          {spec && !custom && <SettingsRow title={t('settings.ai.presetModel')} description={isEn ? 'Pick a verified official model or enter a custom ID below.' : '快捷选择已核验官方模型，或在下方填写自定义模型 ID。'}>
+            <select className="ui-field" aria-label={t('settings.ai.presetModel')} disabled={working}
+              value={spec.models.some(item => item.id === current.model) ? current.model : ''}
+              onChange={event => { if (event.target.value) update('model', event.target.value) }}>
+              {!spec.models.some(item => item.id === current.model) && <option value="">{isEn ? 'Custom model ID' : '自定义模型 ID'}</option>}
+              {spec.models.map(item => <option key={item.id} value={item.id}>{`${item.label} · ${isEn ? item.detailEn : item.detailZh}`}</option>)}
+            </select>
+          </SettingsRow>}
+          <SettingsRow id="setting-ai-model" title={isEn ? 'Model ID' : '模型名称'} description={custom ? (isEn ? 'Enter provider text model ID.' : '填写服务商的文本模型 ID。')
+            : effectiveProvider === 'deepseek' ? (isEn ? 'deepseek-flash supports images; deepseek-v4-pro is text-only.' : 'deepseek-flash 支持图片，deepseek-v4-pro 仅文字。')
+            : (isEn ? 'Official multimodal & tool-capable model ID.' : '官方模型支持图文输入与思考强度调节。')}>
             <Input aria-labelledby="setting-ai-model" value={current.model} maxLength={128} disabled={working}
               onChange={event => update('model', event.target.value)} />
           </SettingsRow>
@@ -293,28 +383,47 @@ function AiPreferences({ category, aiStatus, thinkingEffort, onSaved, onThinking
       </form>
     </SettingsSection>
     {models && <SettingsSection title={isEn ? 'Credentials & Connection' : '凭据与连接'}>
-      <form key={saved.origin} onSubmit={saveCredential}>
+      <form key={`${current.provider}:${targetOrigin}`} onSubmit={saveCredential}>
         <SettingsRow title={`${label} API Key`} description={credentialConfigured ? (isEn ? 'Encrypted via Windows DPAPI. Enter a new key to replace.' : '已由 Windows 加密保存。输入新 Key 可替换。') : (isEn ? 'Not saved. Encrypted locally via Windows DPAPI.' : '未保存。输入后由 Windows 加密保存。')}>
-          <Input key={saved.origin + String(changedTarget)} name="api-key" aria-label={`${label} API Key`} type="password" autoComplete="off" maxLength={512} required
+          <Input key={`${current.provider}:${targetOrigin}:${String(changedTarget)}`} name="api-key" aria-label={`${label} API Key`} type="password" autoComplete="off" maxLength={512} required
             disabled={working || unsupported} />
           <Button type="submit" disabled={working || unsupported}>{isEn ? 'Save Key' : '保存 Key'}</Button>
           <AlertDialog title={isEn ? 'Delete Local API Key' : '删除本机 API Key'} description={isEn ? 'Remove the encrypted API key saved for this service.' : '此操作会移除本机 Windows 账户为当前服务保存的 API Key。再次使用时需要重新输入。'}
             confirm={isEn ? 'Delete' : '确认删除'} trigger={<Button disabled={working || changedTarget || !credentialConfigured}>{isEn ? 'Delete Key' : '删除 Key'}</Button>}
             onConfirm={() => void perform(async () => {
-              await configureAi(saved.compatible_origin ? { kind: 'delete_key', target: saved.compatible_origin } : { kind: 'delete_key' })
-              setSettings(previous => previous && { ...previous, credential: 'missing' })
+              const action = effectiveProvider === 'compatible'
+                ? { kind: 'delete_key' as const, target: saved.compatible_origin }
+                : effectiveProvider === 'deepseek'
+                  ? { kind: 'delete_key' as const }
+                  : { kind: 'delete_key' as const, provider: effectiveProvider }
+              await configureAi(action)
+              setSettings(previous => previous && {
+                ...previous,
+                ...(effectiveProvider === savedProvider ? { credential: 'missing' } : {}),
+                credentials: {
+                  deepseek: credentialForProvider(previous, 'deepseek'),
+                  openai: credentialForProvider(previous, 'openai'),
+                  anthropic: credentialForProvider(previous, 'anthropic'),
+                  google: credentialForProvider(previous, 'google'),
+                  compatible: credentialForProvider(previous, 'compatible'),
+                  [effectiveProvider]: 'missing',
+                },
+              })
               setNotice(isEn ? 'Saved API key deleted.' : '已删除本机保存的 API Key。')
-              onSaved('missing')
+              onSaved(effectiveProvider === savedProvider ? 'missing' : saved.credential)
             })} />
         </SettingsRow>
       </form>
       <SettingsRow title={isEn ? 'Connection Test' : '连接测试'} description={isEn ? 'Send a 1-token test request using saved model & key.' : '使用已保存的模型和 Key 发送简短测试请求。服务商可能计费。'}>
         <AlertDialog title={isEn ? `Test ${label}` : `测试 ${label} 连接`} confirm={isEn ? 'Run Test' : '开始测试'}
-          description={`将向 ${saved.origin} 发送固定测试文本，最多请求 1 个输出 token，可能产生计费。聊天记录和附件不会发送。`}
+          description={`将向 ${targetOrigin} 发送固定测试文本，最多请求 1 个输出 token，可能产生计费。聊天记录和附件不会发送。`}
           trigger={<Button disabled={working || unsupported || !credentialConfigured}>{isEn ? 'Test Connection' : '测试连接'}</Button>}
           onConfirm={() => void perform(async () => {
             setNotice(isEn ? 'Testing connection…' : '正在测试连接…')
-            await configureAi({ kind: 'test_connection' })
+            const action = effectiveProvider === savedProvider && current.model === saved.model
+              ? { kind: 'test_connection' as const }
+              : { kind: 'test_connection' as const, provider: effectiveProvider, model: current.model }
+            await configureAi(action)
             setNotice(isEn ? `${label} connection succeeded.` : `${label} 连接测试通过。`)
           })} />
       </SettingsRow>
@@ -436,7 +545,7 @@ function LoginPreference() {
 export function Settings({
   theme, setTheme, language = 'system', setLanguage, reduced, setReduced, dark, aiStatus, onKeySaved,
   historyEnabled, restoreLast, onHistory, onDeleteSavedHistory, emphasis, setEmphasis, fontScale, setFontScale,
-  personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory,
+  personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory, initialAiProvider,
   memorySnapshot, onMemoryAction, thinkingEffort, onThinkingEffortSync,
 }: SettingsProps) {
   const { t, isEn } = useI18n()
@@ -590,7 +699,7 @@ export function Settings({
         </SettingsSection>
       </>}
       {category === 'shortcuts' && <ShortcutSettings />}
-      {(category === 'models' || category === 'modes') && <AiPreferences category={category} aiStatus={aiStatus}
+      {(category === 'models' || category === 'modes') && <AiPreferences category={category} initialProvider={initialAiProvider} aiStatus={aiStatus}
         thinkingEffort={thinkingEffort} onSaved={onKeySaved} onThinkingEffortSync={onThinkingEffortSync} />}
       {category === 'models' && <ManualBrowser />}
       {category === 'memory' && memorySnapshot && onMemoryAction && <MemorySettings snapshot={memorySnapshot} onAction={onMemoryAction} />}

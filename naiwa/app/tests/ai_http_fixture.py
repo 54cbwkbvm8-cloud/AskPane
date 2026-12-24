@@ -16,9 +16,28 @@ def chunk(text):
                                    ensure_ascii=False) + "\r\n\r\n").encode()
 
 
+def anthropic_chunk(text):
+    return (
+        "event: content_block_delta\r\ndata: "
+        + json.dumps({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+                     ensure_ascii=False)
+        + "\r\n\r\n"
+    ).encode()
+
+
+def gemini_chunk(text):
+    return (
+        "data: "
+        + json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}}]},
+                     ensure_ascii=False)
+        + "\r\n\r\n"
+    ).encode()
+
+
 @contextmanager
 def synthetic_http(mode="answer", *, isolate_profile=True):
     records = []
+    exchanges = []
     entered, release = Event(), Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -26,11 +45,23 @@ def synthetic_http(mode="answer", *, isolate_profile=True):
             pass
 
         def do_POST(self):
-            if self.path != "/chat/completions":
+            is_openai = self.path in ("/chat/completions", "/v1/chat/completions")
+            is_anthropic = self.path == "/v1/messages"
+            is_gemini = self.path.startswith("/v1beta/models/") and ":streamGenerateContent" in self.path
+            if not (is_openai or is_anthropic or is_gemini):
                 self.send_error(404)
                 return
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.server.requests.append(payload)
+            self.server.exchanges.append({
+                "path": self.path,
+                "provider_wire": "anthropic" if is_anthropic else "google" if is_gemini else ("openai" if self.path == "/v1/chat/completions" else "deepseek"),
+                "has_authorization": bool(self.headers.get("Authorization")),
+                "has_x_api_key": bool(self.headers.get("x-api-key")),
+                "anthropic_version": self.headers.get("anthropic-version"),
+                "has_x_goog_api_key": bool(self.headers.get("x-goog-api-key")),
+                "payload": payload,
+            })
             scenario = mode(payload) if callable(mode) else mode
             entered.set()
             try:
@@ -50,6 +81,20 @@ def synthetic_http(mode="answer", *, isolate_profile=True):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.end_headers()
+                if is_anthropic:
+                    if scenario == "empty":
+                        return
+                    self.wfile.write(b'event: message_start\r\ndata: {"type":"message_start"}\r\n\r\n')
+                    self.wfile.write(anthropic_chunk("正式 Provider 已接收网络回复。" if scenario in ("native", "native_preview") else ANSWER))
+                    self.wfile.write(b'event: message_stop\r\ndata: {"type":"message_stop"}\r\n\r\n')
+                    self.wfile.flush()
+                    return
+                if is_gemini:
+                    if scenario == "empty":
+                        return
+                    self.wfile.write(gemini_chunk("正式 Provider 已接收网络回复。" if scenario in ("native", "native_preview") else ANSWER))
+                    self.wfile.flush()
+                    return
                 if scenario in ("native", "native_preview"):
                     self.wfile.write(chunk("### 奶蛙合成流式验收 🐸\n\n"))
                     self.wfile.flush()
@@ -98,6 +143,7 @@ def synthetic_http(mode="answer", *, isolate_profile=True):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.requests = records
+        server.exchanges = exchanges
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .025}, daemon=True)
         thread.start()
         try:
@@ -105,6 +151,76 @@ def synthetic_http(mode="answer", *, isolate_profile=True):
             environment = patch.object(logger, "handlers", [logging.NullHandler()]) if isolate_profile else nullcontext()
             with environment:
                 yield f"http://127.0.0.1:{server.server_port}", records, entered
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join(2)
+
+
+@contextmanager
+def synthetic_multi_http(mode="answer", *, isolate_profile=True):
+    """Local synthetic server supporting DeepSeek/OpenAI/Anthropic/Gemini and returning wire exchanges."""
+    yield from _run_multi_http(mode, isolate_profile=isolate_profile)
+
+
+def _run_multi_http(mode="answer", *, isolate_profile=True):
+    exchanges = []
+    entered, release = Event(), Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            is_openai = self.path in ("/chat/completions", "/v1/chat/completions")
+            is_anthropic = self.path == "/v1/messages"
+            is_gemini = self.path.startswith("/v1beta/models/") and ":streamGenerateContent" in self.path
+            if not (is_openai or is_anthropic or is_gemini):
+                self.send_error(404)
+                return
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            exchanges.append({
+                "path": self.path,
+                "provider_wire": "anthropic" if is_anthropic else "google" if is_gemini else ("openai" if self.path == "/v1/chat/completions" else "deepseek"),
+                "has_authorization": bool(self.headers.get("Authorization")),
+                "has_x_api_key": bool(self.headers.get("x-api-key")),
+                "anthropic_version": self.headers.get("anthropic-version"),
+                "has_x_goog_api_key": bool(self.headers.get("x-goog-api-key")),
+                "payload": payload,
+            })
+            scenario = mode(payload, self.path) if callable(mode) else mode
+            entered.set()
+            try:
+                if isinstance(scenario, int):
+                    self.send_response(scenario)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"synthetic detail"}}')
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.end_headers()
+                text = "正式 Provider 已接收网络回复。" if scenario in ("native", "native_preview") else ANSWER
+                if is_anthropic:
+                    self.wfile.write(b'event: message_start\r\ndata: {"type":"message_start"}\r\n\r\n')
+                    self.wfile.write(anthropic_chunk(text))
+                    self.wfile.write(b'event: message_stop\r\ndata: {"type":"message_stop"}\r\n\r\n')
+                elif is_gemini:
+                    self.wfile.write(gemini_chunk(text))
+                else:
+                    self.wfile.write(chunk(text) + b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .025}, daemon=True)
+        thread.start()
+        try:
+            logger = logging.getLogger("ai_quiz_overlay")
+            environment = patch.object(logger, "handlers", [logging.NullHandler()]) if isolate_profile else nullcontext()
+            with environment:
+                yield f"http://127.0.0.1:{server.server_port}", exchanges, entered
         finally:
             release.set()
             server.shutdown()

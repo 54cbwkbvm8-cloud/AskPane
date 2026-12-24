@@ -14,8 +14,9 @@ import { EmptyState, ErrorState } from '../components/ui/status'
 import { syntheticConversation } from './sample'
 import {
   performPet, appearancePreferences, configureAi, getAiStatus, getWindowOptions, inputFits, native, safeMessage,
-  setWindowThemeIcon, updateWindow, type AiStatus, type ShortcutAction, type ThinkingEffort,
+  setWindowThemeIcon, updateWindow, type AiProvider, type AiStatus, type ShortcutAction, type ThinkingEffort,
 } from '../desktop/api'
+import { providerLabel, providerSupportsThinking } from '../design/providers'
 import { restorePet } from '../desktop/edition'
 import { I18nProvider, useI18n } from '../design/i18n'
 import { initialAppearance, parseLanguage, resolveTheme, saveAppearance, setDesignTokens, type Appearance, type LanguagePreference } from '../design/theme'
@@ -95,7 +96,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   applyAppearance: (patch: Partial<Appearance>) => void
   initialNotice: string
 }) {
-  const { t } = useI18n()
+  const { t, isEn } = useI18n()
   const { theme, reduced: lessMotion, emphasis, font_scale: fontScale, language = 'system' } = appearance
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const systemReduce = useReducedMotion()
@@ -110,9 +111,11 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   const [quick, setQuick] = useState<string | null>(null)
   const [settingsStart, setSettingsStart] = useState('appearance')
+  const [settingsAiProvider, setSettingsAiProvider] = useState<AiProvider | undefined>(undefined)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
+  const [providerPrompt, setProviderPrompt] = useState<{ provider: AiProvider; model: string } | null>(null)
   const [memoryToast, setMemoryToast] = useState<{ text: string; action?: boolean } | null>(null)
   const [memorySnapshot, setMemorySnapshot] = useState<MemorySnapshot>({ schema_version: 1, enabled: true, items: [] })
   const [memoryDraft, setMemoryDraft] = useState<{ content: string; category: MemoryCategory } | null>(null)
@@ -120,8 +123,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const statusRevision = useRef<symbol | null>(null)
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
   const [composerMode, setComposerMode] = useState<ComposerMode>('chat')
+  const [localProvider, setLocalProvider] = useState<AiProvider>('deepseek')
   const [localModel, setLocalModel] = useState('deepseek-flash')
-  const [previewModel, setPreviewModel] = useState<string | null>(null)
   const [modelPending, setModelPending] = useState(false)
   const [localThinking, setLocalThinking] = useState<ThinkingEffort>('off')
   const [thinkingPending, setThinkingPending] = useState(false)
@@ -274,8 +277,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
       if (revision !== statusRevision.current) return
       setAiStatus(status)
       setLocalModel(status.model)
+      setLocalProvider(status.compatible_origin ? 'compatible' : (status.provider ?? 'deepseek'))
       if (status.thinking_effort) setLocalThinking(status.thinking_effort)
-      setPreviewModel(current => current === status.model ? null : current)
     }).catch(() => {
       if (revision !== statusRevision.current) return
       setAiStatus(null)
@@ -298,6 +301,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     if (action === 'stop') { chat.stop(); return }
     if (action === 'close') return
     if (action === 'settings' || action === 'about') {
+      setSettingsAiProvider(undefined)
       setSettingsStart(action === 'about' ? 'about' : 'appearance')
       navigate('settings')
       return
@@ -322,53 +326,75 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     void setWindowThemeIcon(mode === 'dark').catch(() => undefined)
   }, [mode])
 
-  const selectComposerModel = useCallback((nextModel: string, isPreview: boolean) => {
+  const selectComposerModel = useCallback((nextModel: string, nextProvider: AiProvider) => {
     if (busy || modelPending) return
     setNotice('')
-    if (isPreview) {
-      setPreviewModel(nextModel)
+    if (!native) {
+      setProviderPrompt(null)
+      setLocalProvider(nextProvider)
+      setLocalModel(nextModel)
       return
     }
-    setPreviewModel(null)
+    const currentProvider: AiProvider = aiStatus?.compatible_origin ? 'compatible' : (aiStatus?.provider ?? localProvider)
+    const creds = aiStatus?.credentials
+    const configured = creds ? creds[nextProvider] === 'configured' : (nextProvider === currentProvider && aiStatus?.credential === 'configured')
+    if (!configured) {
+      setProviderPrompt({ provider: nextProvider, model: nextModel })
+      return
+    }
+    setProviderPrompt(null)
+    if (nextProvider === currentProvider && nextModel === aiStatus?.model) return
+    const previousModel = aiStatus?.model ?? localModel
+    const previousProvider = currentProvider
+    setLocalProvider(nextProvider)
     setLocalModel(nextModel)
-    if (!native || !aiStatus || aiStatus.compatible_origin || nextModel === aiStatus.model) return
-    const previousModel = aiStatus.model
     setModelPending(true)
     void (async () => {
       try {
         const current = await configureAi({ kind: 'get' })
-        if (!current || current.compatible_origin || current.source === 'legacy_invalid') return
-        if (current.model !== nextModel) {
-          const { schema_version, timeout_seconds, system_prompt, persona, thinking, thinking_effort } = current
-          const effort: ThinkingEffort = thinking_effort ?? (thinking ? 'medium' : 'off')
-          const keepThinking = effort !== 'off' && ['deepseek-flash', 'deepseek-v4-pro'].includes(nextModel)
-          await configureAi({
-            kind: 'update',
-            settings: {
-              schema_version, model: nextModel, mode: 'global_assistant', timeout_seconds, system_prompt,
-              ...(persona ? { persona } : {}),
-              ...(keepThinking ? { thinking: true, thinking_effort: effort } : {}),
-            },
-          })
-        }
-        setAiStatus(previous => previous && { ...previous, model: nextModel })
+        if (!current || current.source === 'legacy_invalid') return
+        const { schema_version, timeout_seconds, system_prompt, persona, thinking, thinking_effort, compatible_origin } = current
+        const effort: ThinkingEffort = thinking_effort ?? (thinking ? 'medium' : 'off')
+        const keepThinking = effort !== 'off' && nextProvider !== 'compatible' && providerSupportsThinking(nextProvider, nextModel)
+        await configureAi({
+          kind: 'update',
+          settings: {
+            schema_version,
+            ...(nextProvider === 'compatible' && compatible_origin ? { compatible_origin } : nextProvider !== 'deepseek' && nextProvider !== 'compatible' ? { provider: nextProvider } : {}),
+            model: nextModel,
+            mode: 'global_assistant',
+            timeout_seconds,
+            system_prompt,
+            ...(persona ? { persona } : {}),
+            ...(keepThinking ? { thinking: true, thinking_effort: effort } : {}),
+          },
+        })
+        setAiStatus(previous => previous && {
+          ...previous,
+          provider: nextProvider,
+          model: nextModel,
+          compatible_origin: nextProvider === 'compatible' ? compatible_origin : undefined,
+        })
         refreshService()
       } catch (error) {
         setLocalModel(previousModel)
+        setLocalProvider(previousProvider)
         setNotice(safeMessage(error))
       } finally {
         setModelPending(false)
       }
     })()
-  }, [busy, modelPending, aiStatus, refreshService])
+  }, [busy, modelPending, aiStatus, localModel, localProvider, refreshService])
 
   const changeThinkingEffort = useCallback((nextEffort: ThinkingEffort) => {
     if (busy || thinkingPending) return
     const previousEffort = aiStatus?.thinking_effort ?? localThinking
+    const currentProvider: AiProvider = aiStatus?.compatible_origin ? 'compatible' : (aiStatus?.provider ?? localProvider)
+    const currentModel = aiStatus?.model ?? localModel
     setLocalThinking(nextEffort)
     setNotice('')
     if (!native) return
-    if (aiStatus && (aiStatus.compatible_origin || !['deepseek-flash', 'deepseek-v4-pro'].includes(aiStatus.model))) {
+    if (currentProvider === 'compatible' || !providerSupportsThinking(currentProvider, currentModel)) {
       setLocalThinking('off')
       return
     }
@@ -380,7 +406,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
           setLocalThinking('off')
           return
         }
-        if (!['deepseek-flash', 'deepseek-v4-pro'].includes(current.model)) {
+        const savedProvider: AiProvider = current.provider ?? 'deepseek'
+        if (!providerSupportsThinking(savedProvider, current.model)) {
           setLocalThinking('off')
           return
         }
@@ -388,7 +415,12 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
         await configureAi({
           kind: 'update',
           settings: {
-            schema_version, model, mode: 'global_assistant', timeout_seconds, system_prompt,
+            schema_version,
+            ...(savedProvider !== 'deepseek' ? { provider: savedProvider } : {}),
+            model,
+            mode: 'global_assistant',
+            timeout_seconds,
+            system_prompt,
             ...(persona ? { persona } : {}),
             ...(nextEffort !== 'off' ? { thinking: true, thinking_effort: nextEffort } : {}),
           },
@@ -402,7 +434,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
         setThinkingPending(false)
       }
     })()
-  }, [busy, thinkingPending, aiStatus, localThinking, refreshService])
+  }, [busy, thinkingPending, aiStatus, localModel, localProvider, localThinking, refreshService])
 
   const selectMode = useEffectEvent(async (action: ShortcutAction | 'settings') => {
     if (action === 'settings') { setSettingsStart('appearance'); navigate('settings'); return }
@@ -623,9 +655,12 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     : composerMode === 'cloud_computer'
       ? `${t('mode.cloudComputer')} · ${t('mode.previewBadge')}`
       : t('mode.chat')
+  const activeProvider: AiProvider = native
+    ? (aiStatus?.compatible_origin ? 'compatible' : (aiStatus?.provider ?? localProvider))
+    : localProvider
   const activeModel = aiStatus?.model ?? localModel
-  const displayedModel = previewModel ?? (native ? (aiStatus?.model ?? t('model.selectFallback')) : localModel)
-  const thinkingSupported = !native || (!aiStatus?.compatible_origin && ['deepseek-flash', 'deepseek-v4-pro'].includes(activeModel))
+  const displayedModel = native ? (aiStatus?.model ?? t('model.selectFallback')) : localModel
+  const thinkingSupported = !native || (activeProvider !== 'compatible' && providerSupportsThinking(activeProvider, activeModel))
   const effectiveThinking: ThinkingEffort = thinkingSupported ? (aiStatus?.thinking_effort ?? localThinking) : 'off'
   const dark = mode === 'dark'
   const window = nativeWindow
@@ -636,7 +671,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} query={chat.query} onQuery={chat.setQuery}
     activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating} onChat={() => navigate('chat')}
     onModule={module => navigate(module)}
-    onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => { setSettingsStart('appearance'); navigate('settings') }} onGallery={() => navigate('gallery')}
+    onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('appearance'); navigate('settings') }} onGallery={() => navigate('gallery')}
     onRename={item => { setActionText(null); setChatAction({ kind: 'rename', id: item.id, title: item.title }) }}
     onRemove={item => setChatAction({ kind: 'delete', id: item.id, title: item.title })}
     onClear={() => setChatAction({ kind: 'clear_history' })} />
@@ -712,6 +747,17 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                   {awayFromBottom && <ScrollToBottom onClick={scrollToLatest} />}
                 </div>
                 <div className="composer-region">
+                  {providerPrompt && <div className="column"><div className="chat-banner" role="status">
+                    <Icon name="model" />
+                    <span>{t('model.needKeyBanner', { provider: providerLabel(providerPrompt.provider, isEn), model: providerPrompt.model })}</span>
+                    <Button type="button" variant="primary" className="chat-banner-btn" onClick={() => {
+                      setSettingsAiProvider(providerPrompt.provider)
+                      setSettingsStart('models')
+                      setProviderPrompt(null)
+                      navigate('settings')
+                    }}>{t('model.configureKeyNow')}</Button>
+                    <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setProviderPrompt(null)}><Icon name="close" /></Button>
+                  </div></div>}
                   {composerMode !== 'chat' && <div className="column"><div className="chat-banner" role="status">
                     <Icon name={composerMode === 'local_computer' ? 'laptop' : 'cloud'} />
                     <span>{t('chat.previewModeBanner', { mode: composerMode === 'local_computer' ? t('mode.localComputer') : t('mode.cloudComputer') })}</span>
@@ -721,6 +767,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     <span>{memoryToast.text}</span>
                     {memoryToast.action && <Button type="button" variant="ghost" className="chat-banner-btn" onClick={() => {
                       setMemoryToast(null)
+                      setSettingsAiProvider(undefined)
                       setSettingsStart('memory')
                       navigate('settings')
                     }}>{t('chat.memoryManage')}</Button>}
@@ -729,9 +776,10 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                   {(effectiveNotice || chat.notice || invalid) && <div className="column"><ErrorState>{effectiveNotice || chat.notice || '问题超过 2,000 字节，请缩短后发送。'}</ErrorState></div>}
                   <Composer draft={draft} busy={busy} stopping={chat.stopping} invalid={invalid || chat.loading || chat.mutating || attachments.parsing} onDraft={setDraft} onSend={send} onStop={chat.stop} editor={editor}
                     composerMode={composerMode} onComposerModeChange={setComposerMode}
-                    selectedModel={displayedModel} activeModel={activeModel} compatibleOrigin={aiStatus?.compatible_origin}
-                    modelPending={modelPending} previewModelActive={Boolean(previewModel)} onModelSelect={selectComposerModel}
-                    onManageModels={() => { setSettingsStart('models'); navigate('settings') }}
+                    selectedModel={displayedModel} activeModel={activeModel} activeProvider={activeProvider}
+                    credentials={aiStatus?.credentials} compatibleOrigin={aiStatus?.compatible_origin}
+                    modelPending={modelPending} onModelSelect={selectComposerModel}
+                    onManageModels={() => { setSettingsAiProvider(activeProvider); setSettingsStart('models'); navigate('settings') }}
                     thinkingEffort={effectiveThinking} thinkingPending={thinkingPending} thinkingSupported={thinkingSupported} onThinkingChange={changeThinkingEffort}
                     onCapture={native ? () => { setCaptureDisplay(null); void capture.open('region') } : undefined}
                     onVoice={native ? () => setVoiceOpen(true) : undefined}
@@ -752,7 +800,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                 </div>
               </>}
               {isModulePage && <WorkspaceModule page={page} />}
-              {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={settingsStart} startCategory={settingsStart}
+              {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={`${settingsStart}:${settingsAiProvider ?? ''}`} startCategory={settingsStart} initialAiProvider={settingsAiProvider}
                 theme={theme} setTheme={choice => applyAppearance({ theme: choice })}
                 language={language} setLanguage={choice => applyAppearance({ language: choice as LanguagePreference })}
                 reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={dark} aiStatus={aiStatus}

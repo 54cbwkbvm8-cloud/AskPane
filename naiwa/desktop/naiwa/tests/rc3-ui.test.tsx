@@ -128,10 +128,10 @@ it('opens composer mode, multi-model, and thinking menus upward, supports previe
   const modelTrigger = screen.getByRole('button', { name: '切换模型' })
   expect(modelTrigger.textContent).toContain('deepseek-flash')
   fireEvent.pointerDown(modelTrigger, { button: 0, ctrlKey: false })
-  expect(await screen.findByText(/多模型后端切换将于后续版本实现/)).toBeTruthy()
+  expect(await screen.findByText(/已配置 Key 的厂商可直接切换发送/)).toBeTruthy()
   const claudeOption = screen.getByRole('menuitemradio', { name: /claude-sonnet-5-6/ })
   fireEvent.click(claudeOption)
-  expect(onModelSelect).toHaveBeenCalledWith('claude-sonnet-5-6', true)
+  expect(onModelSelect).toHaveBeenCalledWith('claude-sonnet-5-6', 'anthropic')
 
   const thinkingTrigger = screen.getByRole('button', { name: '切换思考强度' })
   expect(thinkingTrigger.textContent).toContain('关闭')
@@ -150,8 +150,8 @@ it('opens composer mode, multi-model, and thinking menus upward, supports previe
       composerMode="local_computer"
       onComposerModeChange={onComposerModeChange}
       selectedModel="claude-sonnet-5-6"
-      activeModel="deepseek-flash"
-      previewModelActive
+      activeModel="claude-sonnet-5-6"
+      activeProvider="anthropic"
       onModelSelect={onModelSelect}
       onManageModels={onManageModels}
       thinkingEffort="high"
@@ -160,9 +160,8 @@ it('opens composer mode, multi-model, and thinking menus upward, supports previe
   )
   const updatedModelTrigger = screen.getByRole('button', { name: '切换模型' })
   expect(updatedModelTrigger.textContent).toContain('claude-sonnet-5-6')
-  expect(updatedModelTrigger.textContent).toContain('预览')
   fireEvent.pointerDown(updatedModelTrigger, { button: 0, ctrlKey: false })
-  fireEvent.click(await screen.findByRole('menuitem', { name: /管理模型与 API Key/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /管理多厂商模型与 API Key/ }))
   expect(onManageModels).toHaveBeenCalledOnce()
 
   rerender(

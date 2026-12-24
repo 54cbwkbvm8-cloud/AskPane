@@ -1,9 +1,30 @@
 use crate::{error::Error, ipc, sidecar::bundled};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{process::Stdio, sync::Mutex, time::Duration};
+use std::{collections::HashMap, process::Stdio, sync::Mutex, time::Duration};
 use tauri::ipc::Channel;
 use tokio::{io::AsyncRead, process::Command, sync::oneshot, time::timeout};
+
+const OFFICIAL_PROVIDERS: [(&str, &str); 4] = [
+    ("deepseek", "https://api.deepseek.com"),
+    ("openai", "https://api.openai.com"),
+    ("anthropic", "https://api.anthropic.com"),
+    ("google", "https://generativelanguage.googleapis.com"),
+];
+
+fn valid_provider(value: &str) -> bool {
+    matches!(
+        value,
+        "deepseek" | "openai" | "anthropic" | "google" | "compatible"
+    )
+}
+
+fn official_origin(provider: &str) -> Option<&'static str> {
+    OFFICIAL_PROVIDERS
+        .iter()
+        .find(|(name, _)| *name == provider)
+        .map(|(_, origin)| *origin)
+}
 
 const VERSION: u8 = 2;
 const FRAME_LIMIT: usize = 256 * 1024;
@@ -98,6 +119,10 @@ impl Start {
 #[serde(deny_unknown_fields)]
 pub struct Status {
     credential: CredentialState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credentials: Option<HashMap<String, CredentialState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     model: String,
     mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,10 +188,23 @@ struct Frame {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SettingsAction {
     Get {},
-    Update { settings: SettingsInput },
+    Update {
+        settings: SettingsInput,
+    },
     Reset {},
-    DeleteKey { target: Option<String> },
-    TestConnection {},
+    DeleteKey {
+        target: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+    },
+    TestConnection {
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        target: Option<String>,
+    },
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -187,6 +225,10 @@ pub struct SettingsInput {
     system_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     persona: Option<Persona>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_models: Option<HashMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compatible_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +250,8 @@ pub struct SettingsData {
     system_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     persona: Option<Persona>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_models: Option<HashMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compatible_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,6 +259,8 @@ pub struct SettingsData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thinking_effort: Option<String>,
     credential: CredentialState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credentials: Option<HashMap<String, CredentialState>>,
 }
 
 #[derive(Serialize)]
@@ -338,6 +384,7 @@ impl AiService {
         match (reply.kind.as_str(), data, reply.code) {
             ("ready", Some(data), None)
                 if data.model.len() <= 256
+                    && data.provider.as_deref().is_none_or(valid_provider)
                     && matches!(data.mode.as_str(), "quiz" | "global_assistant")
                     && data
                         .thinking_effort
@@ -352,9 +399,17 @@ impl AiService {
         }
     }
 
-    pub async fn save_key(&self, key: String, target: Option<String>) -> Result<(), Error> {
+    pub async fn save_key(
+        &self,
+        key: String,
+        target: Option<String>,
+        provider: Option<String>,
+    ) -> Result<(), Error> {
         if key.is_empty() || key.len() > 512 || !key.bytes().all(|byte| (33..=126).contains(&byte))
         {
+            return Err(Error::BadInput);
+        }
+        if provider.as_deref().is_some_and(|p| !valid_provider(p)) {
             return Err(Error::BadInput);
         }
         let mut request = json!({ "v": VERSION, "kind": "save_key", "id": 1, "key": key });
@@ -363,6 +418,9 @@ impl AiService {
                 return Err(Error::BadInput);
             }
             request["target"] = Value::String(origin);
+        }
+        if let Some(provider_name) = provider {
+            request["provider"] = Value::String(provider_name);
         }
         let reply = self.control(request).await?;
         match (reply.kind.as_str(), reply.data, reply.code) {
@@ -376,7 +434,9 @@ impl AiService {
         &self,
         action: SettingsAction,
     ) -> Result<Option<SettingsData>, SettingsError> {
-        let mut delete_target = None;
+        let mut extra_target = None;
+        let mut extra_provider = None;
+        let mut extra_model = None;
         let (operation, fields, expected, budget) = match action {
             SettingsAction::Get {} => ("settings_get", None, "settings", START_LIMIT),
             SettingsAction::Update { settings } => {
@@ -384,6 +444,10 @@ impl AiService {
                     || settings.model.is_empty()
                     || settings.model.len() > 128
                     || !(1..=300).contains(&settings.timeout_seconds)
+                    || settings
+                        .provider
+                        .as_deref()
+                        .is_some_and(|p| !valid_provider(p))
                     || settings
                         .system_prompt
                         .as_ref()
@@ -398,26 +462,53 @@ impl AiService {
                 ("settings_update", Some(settings), "settings", START_LIMIT)
             }
             SettingsAction::Reset {} => ("settings_reset", None, "settings", START_LIMIT),
-            SettingsAction::DeleteKey { target } => {
+            SettingsAction::DeleteKey { target, provider } => {
                 if target
                     .as_deref()
                     .is_some_and(|origin| !valid_target(origin))
+                    || provider.as_deref().is_some_and(|p| !valid_provider(p))
                 {
                     return Err(Error::BadInput.into());
                 }
-                delete_target = target;
+                extra_target = target;
+                extra_provider = provider;
                 ("delete_key", None, "deleted", START_LIMIT)
             }
-            SettingsAction::TestConnection {} => (
-                "test_connection",
-                None,
-                "connection_tested",
-                Duration::from_secs(35),
-            ),
+            SettingsAction::TestConnection {
+                provider,
+                model,
+                target,
+            } => {
+                if provider.as_deref().is_some_and(|p| !valid_provider(p))
+                    || target
+                        .as_deref()
+                        .is_some_and(|origin| !valid_target(origin))
+                    || model
+                        .as_deref()
+                        .is_some_and(|m| m.trim().is_empty() || m.len() > 128)
+                {
+                    return Err(Error::BadInput.into());
+                }
+                extra_provider = provider;
+                extra_model = model;
+                extra_target = target;
+                (
+                    "test_connection",
+                    None,
+                    "connection_tested",
+                    Duration::from_secs(35),
+                )
+            }
         };
         let mut request = json!({ "v": VERSION, "kind": operation, "id": 1 });
-        if let Some(origin) = delete_target {
+        if let Some(origin) = extra_target {
             request["target"] = Value::String(origin);
+        }
+        if let Some(provider_name) = extra_provider {
+            request["provider"] = Value::String(provider_name);
+        }
+        if let Some(model_name) = extra_model {
+            request["model"] = Value::String(model_name);
         }
         if let Some(settings) = fields {
             request["settings"] = serde_json::to_value(settings).map_err(|_| Error::Protocol)?;
@@ -436,8 +527,7 @@ impl AiService {
                                 || !valid_target(origin)
                         }
                         None => {
-                            settings.provider != "deepseek"
-                                || settings.origin != "https://api.deepseek.com"
+                            official_origin(&settings.provider) != Some(settings.origin.as_str())
                         }
                     }
                     || settings.model.len() > 128

@@ -231,3 +231,45 @@ it('places shortcut footer actions in order and keeps status notice outside the 
   const notice = await screen.findByText('快捷键已保存并在 Windows 生效。')
   expect(notice.closest('.settings-group')).toBeNull()
 })
+
+it('switches across official provider tabs, saves independent DPAPI keys, and saves provider + thinking effort', async () => {
+  const configure = vi.mocked(configureAi)
+  const multiAi: AiSettings = {
+    ...ai,
+    credentials: { deepseek: 'configured', openai: 'missing', anthropic: 'configured', google: 'missing', compatible: 'missing' },
+    provider_models: { deepseek: 'deepseek-flash', openai: 'gpt-6.3-astra', anthropic: 'claude-sonnet-5-6', google: 'gemini-4-carbon' },
+  }
+  configure.mockImplementation(async action => action.kind === 'update' ? { ...multiAi, ...action.settings, provider: action.settings.provider ?? 'deepseek' } : multiAi)
+  vi.mocked(saveAiKey).mockResolvedValue()
+  setup()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 模型' }))
+  await screen.findByRole('tab', { name: /OpenAI/ })
+
+  fireEvent.click(screen.getByRole('tab', { name: /OpenAI/ }))
+  expect(screen.getByDisplayValue('gpt-6.3-astra')).toBeTruthy()
+  const keyField = screen.getByLabelText<HTMLInputElement>('OpenAI API Key')
+  fireEvent.change(keyField, { target: { value: 'sk-openai-synthetic' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存 Key' }))
+  await screen.findByText('API Key 已加密保存。')
+  expect(saveAiKey).toHaveBeenCalledWith('sk-openai-synthetic', undefined, 'openai')
+
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: '思考强度' })).getByRole('radio', { name: '高' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存 AI 设置' }))
+  await screen.findByText('AI 设置已保存。')
+  expect(configure).toHaveBeenCalledWith({
+    kind: 'update',
+    settings: expect.objectContaining({
+      provider: 'openai',
+      model: 'gpt-6.3-astra',
+      thinking: true,
+      thinking_effort: 'high',
+    }),
+  })
+
+  fireEvent.click(screen.getByRole('tab', { name: /Anthropic/ }))
+  expect(screen.getByDisplayValue('claude-sonnet-5-6')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '删除 Key' }))
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认删除' }))
+  await screen.findByText('已删除本机保存的 API Key。')
+  expect(configure).toHaveBeenCalledWith({ kind: 'delete_key', provider: 'anthropic' })
+})

@@ -16,6 +16,7 @@ from .chat_provider import (
     ProviderCancelledError,
     ProviderCapabilities,
     ProviderRequestError,
+    ToolCall,
 )
 from .deepseek_errors import http_error_message, redact_sensitive
 from .compatible_api import pinned_request
@@ -93,6 +94,7 @@ class DeepSeekStream:
         self._state_lock = Lock()
         self._client: httpx.Client | None = None
         self._response: httpx.Response | None = None
+        self.tool_calls: list[ToolCall] = []
 
     def __iter__(self) -> Iterator[str]:
         config = self._request.config
@@ -133,6 +135,8 @@ class DeepSeekStream:
                 payload["thinking"] = {"type": "enabled" if config.thinking else "disabled"}
             if self._request.max_tokens is not None:
                 payload["max_tokens"] = self._request.max_tokens
+            if self._request.tools:
+                payload["tools"] = self._request.tools
             with client.stream(
                 "POST",
                 endpoint,
@@ -157,10 +161,23 @@ class DeepSeekStream:
                         raise ProviderRequestError("兼容服务拒绝了请求。", code)
                     raise ProviderRequestError(http_error_message(status, error_body(response), api_key), code)
                 try:
+                    pending_calls: dict[int, dict[str, str]] = {}
                     for payload in sse_data(response):
                         if self._stop_event.is_set():
                             raise ProviderCancelledError()
                         if payload.strip() == b"[DONE]":
+                            for idx in sorted(pending_calls):
+                                slot = pending_calls[idx]
+                                if slot["name"]:
+                                    try:
+                                        parsed_args = json.loads(slot["arguments"]) if slot["arguments"].strip() else {}
+                                        if not isinstance(parsed_args, dict):
+                                            parsed_args = {"value": parsed_args}
+                                    except ValueError:
+                                        parsed_args = {}
+                                    self.tool_calls.append(
+                                        ToolCall(id=slot["id"] or f"call_{idx}", name=slot["name"], arguments=parsed_args)
+                                    )
                             return
                         if not payload.strip():
                             continue
@@ -178,6 +195,21 @@ class DeepSeekStream:
                             raise ValueError("invalid content")
                         if content:
                             yield content
+                        tool_deltas = delta.get("tool_calls")
+                        if isinstance(tool_deltas, list):
+                            for item in tool_deltas:
+                                if not isinstance(item, dict):
+                                    continue
+                                idx = int(item.get("index", 0))
+                                slot = pending_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                                if isinstance(item.get("id"), str) and item["id"]:
+                                    slot["id"] = item["id"]
+                                fn = item.get("function")
+                                if isinstance(fn, dict):
+                                    if isinstance(fn.get("name"), str) and fn["name"]:
+                                        slot["name"] += fn["name"]
+                                    if isinstance(fn.get("arguments"), str):
+                                        slot["arguments"] += fn["arguments"]
                     if self._stop_event.is_set():
                         raise ProviderCancelledError()
                     raise ValueError("missing end marker")
@@ -260,5 +292,6 @@ class DeepSeekApiProvider:
     def image_support_error(self, model: str) -> str | None:
         return image_model_error(model)
 
-    def open_stream(self, request: ChatRequest) -> DeepSeekStream:
-        return DeepSeekStream(request)
+    def open_stream(self, request: ChatRequest):
+        from .providers import open_api_stream
+        return open_api_stream(request)

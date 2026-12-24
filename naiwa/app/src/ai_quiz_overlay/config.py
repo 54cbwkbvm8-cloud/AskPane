@@ -125,6 +125,7 @@ class AppConfig:
     compact_mode: bool = DEFAULT_COMPACT_MODE
     base_url: str = DEFAULT_BASE_URL
     # Runtime only. Legacy JSON never grants access to another destination.
+    api_provider: str = "deepseek"
     compatible_origin: str | None = None
     thinking: bool = False
     thinking_effort: str = "off"

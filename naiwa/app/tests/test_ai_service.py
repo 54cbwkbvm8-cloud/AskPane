@@ -272,7 +272,13 @@ class AIServiceContract(unittest.TestCase):
             self.assertEqual(first, status())
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(first["data"], {
-                "credential": "missing", "mode": "global_assistant", "model": "deepseek-v4-pro",
+                "credential": "missing",
+                "credentials": {
+                    "deepseek": "missing", "openai": "missing", "anthropic": "missing",
+                    "google": "missing", "compatible": "missing",
+                },
+                "provider": "deepseek",
+                "mode": "global_assistant", "model": "deepseek-v4-pro",
                 "thinking_effort": "off",
                 "streaming": True, "images": False, "timeout_seconds": 19,
             })

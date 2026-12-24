@@ -47,7 +47,7 @@ describe('RC.4 official preview models, thinking effort, and chat/local/cloud mo
     expect(screen.getByText('Anthropic')).toBeTruthy()
     expect(screen.getByText('Google')).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitemradio', { name: /gemini-4-carbon/ }))
-    expect(onModelSelect).toHaveBeenCalledWith('gemini-4-carbon', true)
+    expect(onModelSelect).toHaveBeenCalledWith('gemini-4-carbon', 'google')
   })
 
   it('merges work modes into Chat + Local Computer + Cloud Computer previews without quiz rules', async () => {
@@ -74,7 +74,7 @@ describe('RC.4 official preview models, thinking effort, and chat/local/cloud mo
     const trigger = screen.getByRole('button', { name: '切换思考强度' })
     expect(trigger.textContent).toContain('思考：中')
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
-    expect(await screen.findByText(/当前 DeepSeek 按开启\/关闭生效/)).toBeTruthy()
+    expect(await screen.findByText(/DeepSeek 按开启\/关闭生效/)).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^低/ }))
     expect(onThinking).toHaveBeenCalledWith('low')
   })

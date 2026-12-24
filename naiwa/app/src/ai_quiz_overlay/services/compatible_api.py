@@ -66,3 +66,36 @@ class BoundCredential:
 
     def delete(self) -> None:
         delete_api_key(self.path)
+
+
+class ProviderCredential:
+    """Independent DPAPI slot per official provider, bound to provider + official origin."""
+    _OFFICIAL = {
+        "openai": "https://api.openai.com",
+        "anthropic": "https://api.anthropic.com",
+        "google": "https://generativelanguage.googleapis.com",
+    }
+
+    def __init__(self, root: Path, provider: str):
+        origin = self._OFFICIAL.get(provider)
+        if origin is None:
+            raise ValueError(f"unsupported official provider credential: {provider}")
+        self.provider = provider
+        self.origin = origin
+        self.binding = f"provider|{provider}|{origin}|"
+        digest = hashlib.sha256(self.binding.encode("ascii")).hexdigest()[:24]
+        self.path = root / f"provider-{provider}-{digest}.bin"
+
+    def load(self) -> str | None:
+        value = load_api_key(self.path)
+        if value is None:
+            return None
+        if not value.startswith(self.binding):
+            raise CredentialError("provider credential mismatch")
+        return value[len(self.binding):]
+
+    def save(self, key: str) -> None:
+        save_api_key(self.binding + key, self.path)
+
+    def delete(self) -> None:
+        delete_api_key(self.path)
