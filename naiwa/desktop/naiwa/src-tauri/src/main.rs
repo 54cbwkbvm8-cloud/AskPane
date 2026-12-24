@@ -20,6 +20,8 @@ mod history;
 #[cfg(windows)]
 mod hotkeys;
 mod ipc;
+mod local_tools;
+mod mcp;
 mod memory;
 #[cfg(windows)]
 mod ocr;
@@ -193,6 +195,8 @@ fn main() {
         .manage(projects::ProjectStore::default())
         .manage(plugins::PluginStore::default())
         .manage(schedules::ScheduleStore::default())
+        .manage(local_tools::LocalToolsStore::default())
+        .manage(mcp::McpStore::default())
         .manage(ui_preferences::UiPreferences::default());
     #[cfg(windows)]
     let builder = builder
@@ -224,6 +228,7 @@ fn main() {
             projects::projects_manage,
             plugins::plugins_manage,
             schedules::schedules_manage,
+            mcp::extensions_manage,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             avatar::personal::chat_personalization,
@@ -252,6 +257,7 @@ fn main() {
         projects::projects_manage,
         plugins::plugins_manage,
         schedules::schedules_manage,
+        mcp::extensions_manage,
         ui_preferences::appearance_preferences
     ]);
 

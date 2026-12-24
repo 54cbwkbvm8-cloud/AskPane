@@ -960,7 +960,11 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
               {isModulePage && <WorkspaceModule page={page}
                 projectSnapshot={projectSnapshot} onProjectSnapshot={setProjectSnapshot} onEnterProject={(proj, fresh) => void enterProjectChat(proj, fresh)}
                 pluginSnapshot={pluginSnapshot} onPluginSnapshot={setPluginSnapshot} onActivatePluginContext={activatePluginContext} activeProject={activeProject}
-                scheduleSnapshot={scheduleSnapshot} onScheduleSnapshot={setScheduleSnapshot} onOpenSession={sid => void selectChat(sid)} />}
+                scheduleSnapshot={scheduleSnapshot} onScheduleSnapshot={setScheduleSnapshot} onOpenSession={sid => void selectChat(sid)}
+                onOpenOcr={() => { navigate('chat'); setCaptureDisplay(null); void capture.open('region') }}
+                onOpenVoiceSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('voice'); navigate('settings') }}
+                onOpenPetSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('pet'); navigate('settings') }}
+                onPetToggle={async start => { await performPet(start ? 'start' : 'stop', dark) }} />}
               {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={`${settingsStart}:${settingsAiProvider ?? ''}`} startCategory={settingsStart} initialAiProvider={settingsAiProvider}
                 theme={theme} setTheme={choice => applyAppearance({ theme: choice })}
                 language={language} setLanguage={choice => applyAppearance({ language: choice as LanguagePreference })}

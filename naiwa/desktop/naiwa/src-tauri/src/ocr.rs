@@ -6,6 +6,10 @@ use windows::{
     Storage::Streams::DataWriter,
 };
 
+pub fn is_available() -> bool {
+    OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
+}
+
 pub fn extract(data: &[u8]) -> Result<String, Error> {
     let image = image::load_from_memory_with_format(data, image::ImageFormat::Png)
         .map_err(|_| Error::BadInput)?

@@ -10,6 +10,7 @@ fn main() {
         "projects_manage",
         "plugins_manage",
         "schedules_manage",
+        "extensions_manage",
         "appearance_preferences",
         "profile_avatar",
         "chat_personalization",

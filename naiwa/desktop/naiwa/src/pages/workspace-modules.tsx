@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Icon, type IconName } from '../components/icons'
+import { Icon } from '../components/icons'
 import { Badge, Button, Input, SearchInput, Switch, Textarea } from '../components/ui/controls'
 import { AlertDialog, Dialog, SegmentedControl } from '../components/ui/surfaces'
 import { useI18n } from '../design/i18n'
 import { native, safeMessage } from '../desktop/api'
+import {
+  defaultExtensionsSnapshot,
+  manageExtensions,
+  type ExtensionsSnapshot,
+} from '../state/extensions'
 import {
   BUILTIN_CITATION,
   BUILTIN_CODE_REVIEW,
@@ -54,31 +59,11 @@ export type WorkspaceModuleProps = {
   scheduleSnapshot?: ScheduleSnapshot
   onScheduleSnapshot?: (snap: ScheduleSnapshot) => void
   onOpenSession?: (sessionId: number) => void
+  onOpenOcr?: () => void
+  onOpenVoiceSettings?: () => void
+  onOpenPetSettings?: () => void
+  onPetToggle?: (start: boolean) => Promise<void>
 }
-
-const extensionGroups = [
-  {
-    key: 'mcp' as const,
-    items: [
-      { id: 'ext-mcp-fs', icon: 'folder' as IconName, ready: false, nameZh: '受控文件系统 MCP', nameEn: 'Scoped Filesystem MCP', descZh: '仅在明确授权的白名单目录内只读检索或生成变更补丁。', descEn: 'Read-only search or patch generation strictly inside approved folders.' },
-      { id: 'ext-mcp-git', icon: 'extensions' as IconName, ready: false, nameZh: 'Git 仓库上下文 MCP', nameEn: 'Git Repository MCP', descZh: '读取当前分支 diff 与提交摘要，禁止自动强推或改写历史。', descEn: 'Inspect branch diffs and logs without mutating Git history.' },
-    ],
-  },
-  {
-    key: 'local' as const,
-    items: [
-      { id: 'ext-ocr', icon: 'capture' as IconName, ready: true, nameZh: 'Windows 本机 OCR', nameEn: 'Windows Local OCR', descZh: '基于 Windows.Media.Ocr 的离线截图提字，无需 API Key。', descEn: 'Offline screenshot text extraction powered by Windows.Media.Ocr.' },
-      { id: 'ext-voice', icon: 'mic' as IconName, ready: true, nameZh: '离线语音转写引擎', nameEn: 'Offline Speech Engine', descZh: '使用本机 sherpa-onnx 模型完成语音输入，不上传原始音频。', descEn: 'Local sherpa-onnx speech-to-text without uploading raw audio.' },
-    ],
-  },
-  {
-    key: 'system' as const,
-    items: [
-      { id: 'ext-pet', icon: 'user' as IconName, ready: true, nameZh: '静音桌面桌宠联动', nameEn: 'Silent Desktop Pet Bridge', descZh: '经 PID/SID/Token 核验的命名管道联动与右键快捷提问气泡。', descEn: 'Verified named-pipe desktop companion with quick-ask bubble.' },
-      { id: 'ext-clipboard', icon: 'laptop' as IconName, ready: false, nameZh: '受控桌面自动化桥', nameEn: 'Controlled Desktop Automation', descZh: '面向“本地电脑”模式的可审计桌面操作扩展接口。', descEn: 'Auditable local automation bridge for upcoming Local Computer mode.' },
-    ],
-  },
-]
 
 function ProjectsView({
   externalSnapshot,
@@ -937,33 +922,276 @@ function SchedulesView({
   </div>
 }
 
-function ExtensionsView() {
+function ExtensionsView({
+  onOpenOcr,
+  onOpenVoiceSettings,
+  onOpenPetSettings,
+  onPetToggle,
+}: {
+  onOpenOcr?: () => void
+  onOpenVoiceSettings?: () => void
+  onOpenPetSettings?: () => void
+  onPetToggle?: (start: boolean) => Promise<void>
+}) {
   const { t, isEn } = useI18n()
-  const groupTitle = (key: 'mcp' | 'local' | 'system') =>
-    key === 'mcp' ? t('extensions.catMcp') : key === 'local' ? t('extensions.catLocal') : t('extensions.catSystem')
+  const [snap, setSnap] = useState<ExtensionsSnapshot>(defaultExtensionsSnapshot)
+  const [working, setWorking] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [addingMcp, setAddingMcp] = useState(false)
+  const [mcpName, setMcpName] = useState('')
+  const [mcpExe, setMcpExe] = useState('')
+  const [mcpArgs, setMcpArgs] = useState('')
+  const [mcpDir, setMcpDir] = useState<string | null>(null)
+  const [mcpAllowWrite, setMcpAllowWrite] = useState(false)
+
+  async function reload() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageExtensions({ kind: 'read' })
+      if (reply.kind === 'snapshot') setSnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  useEffect(() => {
+    let live = true
+    void manageExtensions({ kind: 'read' }).then(reply => {
+      if (live && reply.kind === 'snapshot') setSnap(reply.snapshot)
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [])
+
+  async function applyAction(action: Parameters<typeof manageExtensions>[0], successMsg?: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageExtensions(action)
+      if (reply.kind === 'snapshot') setSnap(reply.snapshot)
+      if (successMsg) setNotice(successMsg)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function pickMcpExe() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageExtensions({ kind: 'pick_mcp_executable' })
+      if (reply.kind === 'picked' && reply.path) setMcpExe(reply.path)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function pickMcpDir() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageExtensions({ kind: 'pick_mcp_working_dir' })
+      if (reply.kind === 'picked' && reply.path) setMcpDir(reply.path)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function saveMcpServer() {
+    if (!mcpName.trim() || !mcpExe.trim()) return
+    const args = mcpArgs.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    await applyAction(
+      { kind: 'add_mcp_server', name: mcpName.trim(), executable: mcpExe.trim(), args, working_dir: mcpDir, allow_write_tools: mcpAllowWrite },
+      isEn ? 'MCP server saved.' : '已添加外部 stdio MCP 服务。'
+    )
+    setMcpName(''); setMcpExe(''); setMcpArgs(''); setMcpDir(null); setMcpAllowWrite(false); setAddingMcp(false)
+  }
 
   return <div className="module-page">
     <header className="module-header">
       <div>
-        <div className="module-title-row"><h1>{t('extensions.title')}</h1><Badge>{t('common.previewTag')}</Badge></div>
+        <div className="module-title-row"><h1>{t('extensions.title')}</h1><Badge>{`${snap.mcp.servers.length + 5}`}</Badge></div>
         <p className="muted">{t('extensions.subtitle')}</p>
       </div>
-    </header>
-    {extensionGroups.map(group => <section key={group.key} className="module-group">
-      <h2>{groupTitle(group.key)}</h2>
-      <div className="module-grid">
-        {group.items.map(item => <article key={item.id} className="module-card">
-          <div className="module-card-head">
-            <span className="module-card-icon"><Icon name={item.icon} /></span>
-            <div className="module-card-titles">
-              <strong>{isEn ? item.nameEn : item.nameZh}</strong>
-            </div>
-            <Badge>{item.ready ? t('extensions.statusConnected') : t('extensions.statusPlanned')}</Badge>
-          </div>
-          <p className="module-card-desc">{isEn ? item.descEn : item.descZh}</p>
-        </article>)}
+      <div className="module-card-actions">
+        <Button variant="ghost" disabled={working} onClick={() => void reload()}>{t('extensions.refresh')}</Button>
+        <Button variant="primary" disabled={working} onClick={() => setAddingMcp(true)}><Icon name="plus" />{t('extensions.addMcp')}</Button>
       </div>
-    </section>)}
+    </header>
+    {notice && <p className="setting-notice" role="status">{notice}</p>}
+
+    <section className="module-group">
+      <h2>{t('extensions.catLocal')}</h2>
+      <div className="module-grid">
+        <article className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="folder" /></span>
+            <div className="module-card-titles">
+              <strong>{isEn ? 'Scoped Filesystem Tool' : '受控文件系统工具'}</strong>
+              <small className="muted">list_dir · search_text · read_file_snippet · propose_file_edit</small>
+            </div>
+            <Switch aria-label={isEn ? 'Scoped Filesystem Tool' : '受控文件系统工具'} checked={snap.config.fs_enabled} disabled={working}
+              onCheckedChange={v => void applyAction({ kind: 'set_builtins', fs_enabled: v })} />
+          </div>
+          <p className="module-card-desc">{isEn ? 'Strictly restricted to authorized folders; canonicalized, blocks symlinks and .env/key files. All edits require Diff approval.' : '严格限定在白名单目录或项目绑定目录内，拒绝符号链接与 .env/密钥文件；所有写入必须先经 Diff 审批。'}</p>
+          <div className="module-card-foot">
+            <Badge>{snap.config.fs_enabled ? t('extensions.statusConnected') : t('extensions.statusStopped')}</Badge>
+            <Button variant="soft" disabled={working || !native} onClick={() => void applyAction({ kind: 'pick_allowed_root' })}>{t('extensions.addRoot')}</Button>
+          </div>
+        </article>
+        <article className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="extensions" /></span>
+            <div className="module-card-titles">
+              <strong>{isEn ? 'Git Repository Context (Read-Only)' : 'Git 仓库上下文工具（只读）'}</strong>
+              <small className="muted">status · diff · log · branch</small>
+            </div>
+            <Switch aria-label={isEn ? 'Git Repository Context' : 'Git 仓库上下文工具'} checked={snap.config.git_enabled} disabled={working}
+              onCheckedChange={v => void applyAction({ kind: 'set_builtins', git_enabled: v })} />
+          </div>
+          <p className="module-card-desc">{isEn ? 'Direct argv git execution inside authorized folders; blocks all write/push/reset/clean commands.' : '仅在授权 Git 目录内执行只读白名单子命令（直接 argv 调用、无 Shell 拼接），严禁 push/reset/clean。'}</p>
+          <div className="module-card-foot">
+            <Badge>{snap.config.git_enabled ? t('extensions.statusConnected') : t('extensions.statusStopped')}</Badge>
+          </div>
+        </article>
+      </div>
+      <div className="module-card" style={{ marginTop: 10 }}>
+        <div className="module-row-inline" style={{ justifyContent: 'space-between' }}>
+          <strong>{isEn ? 'Authorized Workspace Folders' : '受控工具白名单目录'}</strong>
+          <Button variant="soft" disabled={working || !native} onClick={() => void applyAction({ kind: 'pick_allowed_root' })}><Icon name="folder" />{t('extensions.addRoot')}</Button>
+        </div>
+        {snap.config.allowed_roots.length === 0 ? <small className="muted">{t('extensions.rootsEmpty')}</small>
+          : <div className="module-stack">
+            {snap.config.allowed_roots.map(root => <div key={root} className="module-row-inline" style={{ justifyContent: 'space-between' }}>
+              <small>{root}</small>
+              <Button variant="ghost" disabled={working} onClick={() => void applyAction({ kind: 'remove_allowed_root', root })}>{t('common.delete')}</Button>
+            </div>)}
+          </div>}
+      </div>
+    </section>
+
+    <section className="module-group">
+      <h2>{t('extensions.catMcp')}</h2>
+      {snap.mcp.servers.length === 0 ? <div className="module-empty">{t('extensions.mcpEmpty')}</div> : <div className="module-grid">
+        {snap.mcp.servers.map(srv => <article key={srv.id} className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="extensions" /></span>
+            <div className="module-card-titles">
+              <strong>{srv.name}</strong>
+              <small className="muted" title={srv.executable}>{srv.executable}</small>
+            </div>
+            <Switch aria-label={srv.name} checked={srv.enabled} disabled={working}
+              onCheckedChange={enabled => void applyAction({ kind: 'set_mcp_enabled', id: srv.id, enabled })} />
+          </div>
+          <p className="module-card-desc">
+            {srv.tools.length > 0
+              ? `${isEn ? 'Discovered tools' : '已发现工具'} (${srv.tools.length}): ${srv.tools.map(tl => tl.name).join(', ')}`
+              : (isEn ? 'Click Test & Discover Tools to inspect capabilities via JSON-RPC 2.0 stdio.' : '点击「测试并发现工具」通过 JSON-RPC 2.0 stdio 读取工具清单。')}
+          </p>
+          <div className="module-card-foot">
+            <Badge>{srv.last_status === 'connected' ? t('extensions.statusRunning') : (srv.last_status ?? (isEn ? 'Not tested' : '未测试'))}</Badge>
+            <div className="module-card-actions">
+              <Button variant="soft" disabled={working || !native} onClick={() => void applyAction({ kind: 'test_mcp_server', id: srv.id })}>{t('extensions.mcpTest')}</Button>
+              <Button variant="ghost" disabled={working} onClick={() => void applyAction({ kind: 'remove_mcp_server', id: srv.id })}>{t('common.delete')}</Button>
+            </div>
+          </div>
+        </article>)}
+      </div>}
+    </section>
+
+    <section className="module-group">
+      <h2>{t('extensions.catSystem')}</h2>
+      <div className="module-grid">
+        <article className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="capture" /></span>
+            <div className="module-card-titles"><strong>{isEn ? 'Windows Local OCR' : 'Windows 本机 OCR'}</strong></div>
+            <Badge>{snap.native.ocr_ready ? t('extensions.statusConnected') : t('extensions.statusMissing')}</Badge>
+          </div>
+          <p className="module-card-desc">{isEn ? 'Live status from Windows.Media.Ocr user profile language engine.' : '实时读取 Windows.Media.Ocr 本机语言包就绪状态，离线截图提字无需 API Key。'}</p>
+          {onOpenOcr && <div className="module-card-foot"><Button variant="soft" disabled={!native} onClick={onOpenOcr}>{t('welcome.ocrAction')}</Button></div>}
+        </article>
+        <article className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="mic" /></span>
+            <div className="module-card-titles"><strong>{isEn ? 'Offline Speech Engine' : '离线语音转写引擎'}</strong></div>
+            <Badge>{snap.native.voice_ready ? t('extensions.statusConnected') : t('extensions.statusMissing')}</Badge>
+          </div>
+          <p className="module-card-desc">{isEn ? 'Checks whether local SenseVoice INT8 ONNX model and tokens.txt are installed.' : '实时检查本机 SenseVoice 离线转写模型安装状态，不上传原始音频。'}</p>
+          {onOpenVoiceSettings && <div className="module-card-foot"><Button variant="soft" onClick={onOpenVoiceSettings}>{t('welcome.voiceAction')}</Button></div>}
+        </article>
+        <article className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="user" /></span>
+            <div className="module-card-titles"><strong>{isEn ? 'Silent Desktop Pet Bridge' : '静音桌面桌宠联动'}</strong></div>
+            <Badge>{snap.native.pet_connected ? `${t('extensions.statusRunning')}${snap.native.pet_visible === false ? (isEn ? ' · Hidden' : ' · 已隐藏') : ''}` : t('extensions.statusStopped')}</Badge>
+          </div>
+          <p className="module-card-desc">{isEn ? 'Verified named-pipe .NET 10 silent companion (15 .nwp animations, 0 audio).' : '实时检测经 PID/SID/Token 核验的 .NET 10 静音桌宠命名管道连接状态。'}</p>
+          <div className="module-card-foot">
+            {onPetToggle && native && <Button variant="soft" disabled={working} onClick={() => {
+              setWorking(true)
+              void onPetToggle(!snap.native.pet_connected).finally(() => void reload())
+            }}>{snap.native.pet_connected ? (isEn ? 'Stop Pet' : '停止桌宠') : (isEn ? 'Start Pet' : '启动桌宠')}</Button>}
+            {onOpenPetSettings && <Button variant="ghost" onClick={onOpenPetSettings}>{isEn ? 'Pet Settings' : '桌宠设置'}</Button>}
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section className="module-group">
+      <div className="module-row-inline" style={{ justifyContent: 'space-between' }}>
+        <h2>{t('extensions.auditTitle')}</h2>
+        {snap.audit.length > 0 && <Button variant="ghost" disabled={working} onClick={() => void applyAction({ kind: 'clear_audit' })}>{t('extensions.auditClear')}</Button>}
+      </div>
+      {snap.audit.length === 0 ? <div className="module-empty">{t('extensions.auditEmpty')}</div> : <div className="module-stack">
+        {snap.audit.slice(0, 30).map(entry => <div key={entry.id} className="module-history-row">
+          <div>
+            <strong>{`${entry.source} · ${entry.tool}`}</strong>{' '}
+            <small className="muted">{new Date(entry.timestamp).toLocaleString()} · {entry.duration_ms}ms · {entry.target}</small>
+          </div>
+          <Badge>{entry.status}</Badge>
+          <p className="module-history-summary">{entry.summary}</p>
+        </div>)}
+      </div>}
+    </section>
+
+    {addingMcp && <Dialog open title={t('extensions.addMcp')} description={isEn ? 'Configure a local JSON-RPC 2.0 stdio MCP server. Direct executable argv only, no shell interpolation.' : '配置本机 JSON-RPC 2.0 over stdio MCP 服务（直接可执行程序 + 参数列表，禁止 Shell 拼接）。'}
+      onOpenChange={open => { if (!open) setAddingMcp(false) }}
+      actions={<><Button onClick={() => setAddingMcp(false)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !mcpName.trim() || !mcpExe.trim()} onClick={() => void saveMcpServer()}>{t('common.save')}</Button></>}>
+      <div className="memory-editor-form">
+        <label className="memory-field"><span>{isEn ? 'Server name' : '服务名称'}</span>
+          <Input value={mcpName} maxLength={64} placeholder="e.g. Local Notes MCP" onChange={event => setMcpName(event.target.value)} />
+        </label>
+        <div className="memory-field">
+          <span>{isEn ? 'Executable (.exe)' : '可执行程序（经原生对话框选取）'}</span>
+          <div className="module-row-inline">
+            <Button type="button" disabled={working || !native} onClick={() => void pickMcpExe()}>{isEn ? 'Choose .exe' : '选择程序'}</Button>
+            {!native && <Input value={mcpExe} placeholder="/path/to/mcp-server" onChange={event => setMcpExe(event.target.value)} />}
+          </div>
+          {mcpExe && <small className="muted">{mcpExe}</small>}
+        </div>
+        <label className="memory-field"><span>{isEn ? 'Arguments (one per line)' : '启动参数（每行一个，无 Shell 拼接）'}</span>
+          <Textarea rows={3} value={mcpArgs} placeholder={'--stdio\n--readonly'} onChange={event => setMcpArgs(event.target.value)} />
+        </label>
+        <div className="memory-field">
+          <span>{isEn ? 'Working directory (optional)' : '工作目录（可选）'}</span>
+          <div className="module-row-inline">
+            <Button type="button" disabled={working || !native} onClick={() => void pickMcpDir()}>{t('projects.dirPick')}</Button>
+            {mcpDir && <Button type="button" variant="ghost" onClick={() => setMcpDir(null)}>{t('projects.dirClear')}</Button>}
+          </div>
+          {mcpDir && <small className="muted">{mcpDir}</small>}
+        </div>
+        <label className="module-checkbox">
+          <input type="checkbox" checked={mcpAllowWrite} onChange={event => setMcpAllowWrite(event.target.checked)} />
+          <span>{isEn ? 'Allow invoking write tools from this MCP server (still requires per-call approval)' : '允许调用此 MCP 的写工具（每次调用仍强制弹出人工审批卡片）'}</span>
+        </label>
+      </div>
+    </Dialog>}
   </div>
 }
 
@@ -979,6 +1207,10 @@ export function WorkspaceModule({
   scheduleSnapshot,
   onScheduleSnapshot,
   onOpenSession,
+  onOpenOcr,
+  onOpenVoiceSettings,
+  onOpenPetSettings,
+  onPetToggle,
 }: WorkspaceModuleProps) {
   switch (page) {
     case 'projects':
@@ -990,6 +1222,7 @@ export function WorkspaceModule({
       return <SchedulesView externalSnapshot={scheduleSnapshot} onSnapshot={onScheduleSnapshot}
         projects={projectSnapshot?.projects ?? []} onOpenSession={onOpenSession} />
     case 'extensions':
-      return <ExtensionsView />
+      return <ExtensionsView onOpenOcr={onOpenOcr} onOpenVoiceSettings={onOpenVoiceSettings}
+        onOpenPetSettings={onOpenPetSettings} onPetToggle={onPetToggle} />
   }
 }

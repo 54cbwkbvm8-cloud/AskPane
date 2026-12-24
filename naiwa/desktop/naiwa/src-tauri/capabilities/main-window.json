@@ -32,6 +32,7 @@
     "allow-projects-manage",
     "allow-plugins-manage",
     "allow-schedules-manage",
+    "allow-extensions-manage",
     "allow-appearance-preferences",
     "allow-profile-avatar",
     "allow-chat-personalization",

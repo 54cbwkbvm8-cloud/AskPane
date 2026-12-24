@@ -177,6 +177,23 @@ impl Pet {
         image
     }
 
+    pub async fn quick_status(&self) -> Status {
+        let mut guard = self.0.lock().await;
+        if let Some(session) = guard.as_mut() {
+            if session.child.try_wait().ok().flatten().is_some() {
+                *guard = None;
+                return Status::disconnected();
+            }
+            if session.connection.is_some() {
+                if let Ok(status) = session.perform(Action::Status, false).await {
+                    return status;
+                }
+                session.connection = None;
+            }
+        }
+        Status::disconnected()
+    }
+
     pub async fn try_notify(&self, text: &str) -> Result<(), Error> {
         let mut guard = self.0.lock().await;
         let Some(session) = guard.as_mut() else {
