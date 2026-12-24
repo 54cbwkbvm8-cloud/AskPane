@@ -198,10 +198,10 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
     return () => observer.disconnect()
   }, [draft])
 
-  const modeChoices: { value: ComposerMode; label: string; description: string; preview?: boolean; icon: IconName }[] = [
+  const modeChoices: { value: ComposerMode; label: string; description: string; icon: IconName }[] = [
     { value: 'chat', label: t('mode.chat'), description: t('mode.chatDesc'), icon: 'chat' },
-    { value: 'local_computer', label: t('mode.localComputer'), description: t('mode.localComputerDesc'), preview: true, icon: 'laptop' },
-    { value: 'cloud_computer', label: t('mode.cloudComputer'), description: t('mode.cloudComputerDesc'), preview: true, icon: 'cloud' },
+    { value: 'local_computer', label: t('mode.localComputer'), description: t('mode.localComputerDesc'), icon: 'laptop' },
+    { value: 'cloud_computer', label: t('mode.cloudComputer'), description: t('mode.cloudComputerDesc'), icon: 'cloud' },
   ]
   const currentModeChoice = modeChoices.find(item => item.value === composerMode) ?? modeChoices[0]
 
@@ -243,7 +243,6 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
             <RadixMenu.Trigger asChild>
               <Button type="button" variant="ghost" className="composer-select composer-mode-btn" aria-label={t('mode.buttonAria')} disabled={busy} title={currentModeChoice.label}>
                 <span>{currentModeChoice.label}</span>
-                {currentModeChoice.preview && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
                 <Icon name="down" />
               </Button>
             </RadixMenu.Trigger>
@@ -257,7 +256,6 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
                     <span className="composer-item-copy">
                       <span className="composer-item-title">
                         <strong>{choice.label}</strong>
-                        {choice.preview && <span className="composer-preview-pill">{t('mode.previewBadge')}</span>}
                       </span>
                       <small>{choice.description}</small>
                     </span>

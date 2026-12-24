@@ -22,6 +22,7 @@ import type { Emphasis, LanguagePreference, Theme } from '../design/theme'
 import type { MemoryAction, MemorySnapshot } from '../state/memory'
 import { MemorySettings } from './memory-settings'
 import { ShortcutSettings } from './shortcut-settings'
+import { emptyCloudSnapshot, manageCloudWorkspace, type CloudSnapshot } from '../state/agent'
 
 type SettingsProps = {
   startCategory?: string
@@ -53,6 +54,7 @@ type SettingsProps = {
   onMemoryAction?: (action: MemoryAction) => Promise<MemorySnapshot>
   thinkingEffort?: ThinkingEffort
   onThinkingEffortSync?: (effort: ThinkingEffort) => void
+  onCloudChanged?: (snapshot: CloudSnapshot) => void
 }
 
 const fontOptions = [90, 100, 110, 120].map(value => ({ value: String(value), label: `${value}%` }))
@@ -432,6 +434,141 @@ function AiPreferences({ category, initialProvider, aiStatus, thinkingEffort, on
   </>
 }
 
+function CloudPreferences({ onCloudChanged }: { onCloudChanged?: (snapshot: CloudSnapshot) => void }) {
+  const { isEn } = useI18n()
+  const [snap, setSnap] = useState<CloudSnapshot>(emptyCloudSnapshot)
+  const [endpoint, setEndpoint] = useState('')
+  const [timeoutSec, setTimeoutSec] = useState('30')
+  const [working, setWorking] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    let live = true
+    void manageCloudWorkspace({ kind: 'read' }).then(reply => {
+      if (!live || reply.kind !== 'snapshot') return
+      setSnap(reply.snapshot)
+      setEndpoint(reply.snapshot.config.endpoint)
+      setTimeoutSec(String(reply.snapshot.config.timeout_seconds))
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [])
+
+  function accept(next: CloudSnapshot, msg: string) {
+    setSnap(next)
+    setEndpoint(next.config.endpoint)
+    setTimeoutSec(String(next.config.timeout_seconds))
+    setNotice(msg)
+    onCloudChanged?.(next)
+  }
+
+  async function saveConfig(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const timeoutVal = Math.min(60, Math.max(5, Number(timeoutSec) || 30))
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageCloudWorkspace({ kind: 'save_config', endpoint: endpoint.trim(), timeout_seconds: timeoutVal })
+      if (reply.kind === 'snapshot') accept(reply.snapshot, isEn ? 'Cloud sandbox endpoint saved.' : '云端沙箱配置已保存。')
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function saveToken(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const field = event.currentTarget.elements.namedItem('cloud-token')
+    if (!(field instanceof HTMLInputElement)) return
+    const token = field.value.trim()
+    field.value = ''
+    if (!token) return
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageCloudWorkspace({ kind: 'save_token', token })
+      if (reply.kind === 'snapshot') accept(reply.snapshot, isEn ? 'Cloud access token encrypted via DPAPI.' : '云端访问令牌已通过 DPAPI 加密保存。')
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function deleteToken() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageCloudWorkspace({ kind: 'delete_token' })
+      if (reply.kind === 'snapshot') accept(reply.snapshot, isEn ? 'Cloud access token deleted.' : '已删除云端访问令牌。')
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function testHealth() {
+    setWorking(true); setNotice(isEn ? 'Testing sandbox health…' : '正在检查云端沙箱连通性…')
+    try {
+      const reply = await manageCloudWorkspace({ kind: 'test_health' })
+      if (reply.kind === 'health') {
+        accept(reply.snapshot, isEn
+          ? `Connected: ${reply.health.runtime} on ${reply.health.os} (protocol v${reply.health.protocol_version})`
+          : `连接成功：${reply.health.runtime} · ${reply.health.os}（协议 v${reply.health.protocol_version}）`)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const savedEndpoint = snap.config.endpoint
+  const dirtyEndpoint = endpoint.trim().replace(/\/$/, '') !== savedEndpoint
+
+  return <>
+    <SettingsSection title={isEn ? 'BYO Remote Sandbox (AskPane Cloud Workspace Protocol v1)' : '自托管远端沙箱（AskPane Cloud Workspace 协议 v1）'}>
+      <SettingsRow title={isEn ? 'Architecture & Reference Server' : '开放协议与自托管说明'}
+        description={isEn ? 'AskPane does not embed a fake cloud VM. Deploy tools/cloud-workspace-server on your own Docker/Linux host behind public HTTPS.' : 'AskPane 不伪造内置云主机。可使用仓库 tools/cloud-workspace-server 自托管参考服务端部署在自有 Docker/Linux 主机并通过公网 HTTPS 对接。'}>
+        <Badge>{savedEndpoint && snap.token_configured ? (isEn ? 'Configured' : '已配置') : (isEn ? 'Not configured' : '未配置')}</Badge>
+      </SettingsRow>
+      <form onSubmit={saveConfig} noValidate>
+        <SettingsRow id="cloud-endpoint" title={isEn ? 'Sandbox HTTPS Endpoint' : '云端沙箱 HTTPS 地址'}
+          description={isEn ? 'Requires public HTTPS domain (pinned IPv4, no redirects).' : '生产环境仅支持公网 HTTPS 域名（固定 IPv4、禁重定向与内网）。'}>
+          <Input aria-labelledby="cloud-endpoint" autoComplete="off" spellCheck={false} maxLength={260}
+            placeholder="https://sandbox.example.org" value={endpoint} disabled={working}
+            onChange={event => setEndpoint(event.target.value)} />
+        </SettingsRow>
+        <SettingsRow id="cloud-timeout" title={isEn ? 'Task Timeout (seconds)' : '单任务超时（秒）'}
+          description={isEn ? 'Integer between 5 and 60 seconds.' : '整数，5 至 60 秒。'}>
+          <Input aria-labelledby="cloud-timeout" type="number" min={5} max={60} value={timeoutSec}
+            disabled={working} onChange={event => setTimeoutSec(event.target.value)} />
+        </SettingsRow>
+        <SettingsRow title={isEn ? 'Save Endpoint' : '保存端点配置'}
+          description={dirtyEndpoint ? (isEn ? 'Save endpoint before setting the access token.' : '修改地址后请先保存，再配置独立令牌。') : (isEn ? 'Ready to manage access token and test connectivity.' : '已保存，可在下方配置令牌并测试连通性。')}>
+          <Button type="submit" variant="primary" disabled={working}>{isEn ? 'Save Cloud Config' : '保存云端配置'}</Button>
+        </SettingsRow>
+      </form>
+    </SettingsSection>
+    <SettingsSection title={isEn ? 'Access Token & Connectivity' : '访问令牌与连通性'}>
+      <form onSubmit={saveToken}>
+        <SettingsRow title={isEn ? 'Bearer Access Token' : '云端访问令牌'}
+          description={snap.token_configured ? (isEn ? 'Encrypted via Windows DPAPI and bound to this endpoint.' : '已由 Windows DPAPI 绑定此端点加密保存。') : (isEn ? 'Not saved. Encrypted via Windows DPAPI.' : '未保存。输入后由 Windows DPAPI 加密保存。')}>
+          <Input name="cloud-token" aria-label={isEn ? 'Cloud Access Token' : '云端访问令牌'} type="password" autoComplete="off" maxLength={512}
+            disabled={working || !savedEndpoint || dirtyEndpoint} required />
+          <Button type="submit" disabled={working || !savedEndpoint || dirtyEndpoint}>{isEn ? 'Save Token' : '保存令牌'}</Button>
+          <Button type="button" disabled={working || !snap.token_configured || dirtyEndpoint} onClick={() => void deleteToken()}>{isEn ? 'Delete Token' : '删除令牌'}</Button>
+        </SettingsRow>
+      </form>
+      <SettingsRow title={isEn ? 'Remote Environment Health' : '远端环境健康检查'}
+        description={snap.config.last_health
+          ? `${snap.config.last_health.runtime} · ${snap.config.last_health.os} · protocol v${snap.config.last_health.protocol_version} (max ${snap.config.last_health.max_task_seconds}s)`
+          : (isEn ? 'Probe /health on your configured sandbox.' : '向已保存的沙箱地址发起 /health 检查并获取运行环境信息。')}>
+        <Button type="button" disabled={working || !savedEndpoint || dirtyEndpoint} onClick={() => void testHealth()}>{isEn ? 'Test Connection' : '测试连接'}</Button>
+      </SettingsRow>
+    </SettingsSection>
+    {notice && <p className="setting-notice" role="status">{notice}</p>}
+  </>
+}
+
 function ManualBrowser() {
   const { isEn } = useI18n()
   const [waiting, setWaiting] = useState(false)
@@ -546,13 +683,14 @@ export function Settings({
   theme, setTheme, language = 'system', setLanguage, reduced, setReduced, dark, aiStatus, onKeySaved,
   historyEnabled, restoreLast, onHistory, onDeleteSavedHistory, emphasis, setEmphasis, fontScale, setFontScale,
   personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory, initialAiProvider,
-  memorySnapshot, onMemoryAction, thinkingEffort, onThinkingEffortSync,
+  memorySnapshot, onMemoryAction, thinkingEffort, onThinkingEffortSync, onCloudChanged,
 }: SettingsProps) {
   const { t, isEn } = useI18n()
   const categories: { id: string; label: string; icon: IconName; description: string }[] = [
     { id: 'general', label: t('settings.cat.general'), icon: 'settings', description: t('settings.cat.generalDesc') },
     { id: 'appearance', label: t('settings.cat.appearance'), icon: 'sun', description: t('settings.cat.appearanceDesc') },
     { id: 'models', label: t('settings.cat.models'), icon: 'model', description: t('settings.cat.modelsDesc') },
+    { id: 'cloud', label: t('settings.cat.cloud'), icon: 'cloud', description: t('settings.cat.cloudDesc') },
     { id: 'modes', label: t('settings.cat.modes'), icon: 'chat', description: t('settings.cat.modesDesc') },
     { id: 'memory', label: t('settings.cat.memory'), icon: 'memory', description: t('settings.cat.memoryDesc') },
     { id: 'shortcuts', label: t('settings.cat.shortcuts'), icon: 'keyboard', description: t('settings.cat.shortcutsDesc') },
@@ -702,6 +840,7 @@ export function Settings({
       {(category === 'models' || category === 'modes') && <AiPreferences category={category} initialProvider={initialAiProvider} aiStatus={aiStatus}
         thinkingEffort={thinkingEffort} onSaved={onKeySaved} onThinkingEffortSync={onThinkingEffortSync} />}
       {category === 'models' && <ManualBrowser />}
+      {category === 'cloud' && <CloudPreferences onCloudChanged={onCloudChanged} />}
       {category === 'memory' && memorySnapshot && onMemoryAction && <MemorySettings snapshot={memorySnapshot} onAction={onMemoryAction} />}
       {category === 'voice' && <VoiceSettings />}
       {category === 'pet' && <SettingsSection title={isEn ? 'Desktop Pet Bridge' : '桌宠联动'}>

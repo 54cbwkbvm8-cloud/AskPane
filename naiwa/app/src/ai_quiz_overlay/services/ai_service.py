@@ -25,6 +25,13 @@ from .providers import (
     provider_supports_vision,
 )
 
+from .cloud_workspace import (
+    CloudCredential,
+    CloudWorkspaceError,
+    check_health as cloud_check_health,
+    download_artifact as cloud_download_artifact,
+    run_cloud_task,
+)
 from .deepseek_pricing import estimate_input_cost, load_pricing
 from .m4_attachments import compose_attachment_prompt, parse_selected_attachment, signature
 from .plugin_tools import format_citation, inspect_spreadsheet
@@ -235,6 +242,22 @@ class AIService:
         elif (kind == "citation_format" and _fields(frame, {"rawText", "style"})
               and _text(frame["rawText"], 8192) and isinstance(frame.get("style"), str)):
             self._handle_citation_format(reply, request_id, frame["rawText"], frame["style"])
+        elif kind == "agent_turn" and isinstance(frame.get("messages"), list) and isinstance(frame.get("tools"), list):
+            self._handle_agent_turn(source, reply, frame)
+        elif kind == "cloud_save_token" and _text(frame.get("endpoint"), 260) and _text(frame.get("token"), KEY_LIMIT):
+            self._handle_cloud_save_token(reply, request_id, frame["endpoint"], frame.pop("token").strip())
+        elif kind == "cloud_delete_token" and _text(frame.get("endpoint"), 260):
+            self._handle_cloud_delete_token(reply, request_id, frame["endpoint"])
+        elif kind == "cloud_token_status" and _text(frame.get("endpoint"), 260):
+            self._handle_cloud_token_status(reply, request_id, frame["endpoint"])
+        elif kind == "cloud_health" and _text(frame.get("endpoint"), 260):
+            self._handle_cloud_health(reply, request_id, frame["endpoint"])
+        elif kind == "cloud_exec" and _text(frame.get("endpoint"), 260) and _text(frame.get("command"), 128):
+            self._handle_cloud_exec(source, reply, frame)
+        elif (kind == "cloud_download" and _text(frame.get("endpoint"), 260)
+              and _text(frame.get("sessionId"), 128) and _text(frame.get("artifactName"), 256)
+              and _text(frame.get("destPath"), 4096)):
+            self._handle_cloud_download(reply, request_id, frame)
         elif (kind == "start" and _attached_files(frame)
               and _id(frame["session"]) and _text(frame["text"], TEXT_LIMIT) and _history(frame["history"])):
             self._start(source, reply, frame)
@@ -463,6 +486,210 @@ class AIService:
 
     def _web_fetch_origin_override(self) -> str | None:
         return None
+
+    def _cloud_origin_override(self) -> str | None:
+        return None
+
+    def _cloud_credential(self, endpoint: str) -> CloudCredential:
+        root = self.settings.path.parent if self.settings is not None else get_config_path().parent
+        return CloudCredential(root, endpoint)
+
+    def _handle_cloud_save_token(self, reply: Callable, request_id: int, endpoint: str, token: str) -> None:
+        if not _valid_key(token):
+            reply("rejected", id=request_id, code="bad_input")
+            return
+        try:
+            self._cloud_credential(endpoint).save(token)
+        except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
+            reply("rejected", id=request_id, code="credential_error")
+        else:
+            reply("saved", id=request_id)
+
+    def _handle_cloud_delete_token(self, reply: Callable, request_id: int, endpoint: str) -> None:
+        try:
+            self._cloud_credential(endpoint).delete()
+        except (ValueError, RuntimeError, UnsupportedPlatformError, OSError):
+            reply("rejected", id=request_id, code="credential_error")
+        else:
+            reply("deleted", id=request_id)
+
+    def _handle_cloud_token_status(self, reply: Callable, request_id: int, endpoint: str) -> None:
+        try:
+            exists = self._cloud_credential(endpoint).path.is_file()
+        except (ValueError, OSError):
+            reply("rejected", id=request_id, code="bad_input")
+        else:
+            reply("cloud_status", id=request_id, data={"credential": "configured" if exists else "missing"})
+
+    def _handle_cloud_health(self, reply: Callable, request_id: int, endpoint: str) -> None:
+        try:
+            data = cloud_check_health(endpoint, allow_loopback_origin=self._cloud_origin_override())
+        except CloudWorkspaceError as exc:
+            reply("rejected", id=request_id, code=exc.code)
+        else:
+            reply("cloud_health", id=request_id, data=data)
+
+    def _handle_cloud_exec(self, source: BinaryIO, reply: Callable, frame: dict) -> None:
+        request_id = frame["id"]
+        endpoint = frame["endpoint"]
+        try:
+            token = self._cloud_credential(endpoint).load()
+        except (CredentialError, UnsupportedPlatformError, ValueError, OSError):
+            reply("rejected", id=request_id, code="credential_error")
+            return
+        if not token:
+            reply("rejected", id=request_id, code="credential_missing")
+            return
+        reply("accepted", id=request_id)
+        cancelled = Event()
+
+        def watch_cancel() -> None:
+            try:
+                ctrl = read_frame(source)
+                if ctrl.get("kind") in ("cancel", "shutdown"):
+                    cancelled.set()
+            except (BadFrame, EOFError, OSError):
+                cancelled.set()
+
+        Thread(target=watch_cancel, daemon=True).start()
+        seq = 0
+
+        def on_log(stream_name: str, text: str) -> None:
+            nonlocal seq
+            if seq >= 4000:
+                return
+            reply("cloud_log", id=request_id, seq=seq, data={"stream": stream_name, "text": text[:1024]})
+            seq += 1
+
+        try:
+            args = frame.get("args") or []
+            if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+                raise CloudWorkspaceError("bad_input", "invalid args")
+            write_file = frame.get("writeFile")
+            if write_file is not None and not isinstance(write_file, dict):
+                raise CloudWorkspaceError("bad_input", "invalid writeFile")
+            timeout_sec = int(frame.get("timeoutSeconds") or 30)
+            result = run_cloud_task(
+                endpoint,
+                token,
+                command=frame["command"],
+                args=args,
+                session_id=frame.get("sessionId"),
+                write_file=write_file,
+                timeout_seconds=max(1, min(timeout_sec, 60)),
+                on_log=on_log,
+                cancel=cancelled,
+                allow_loopback_origin=self._cloud_origin_override(),
+            )
+        except CloudWorkspaceError as exc:
+            reply("failed", id=request_id, code=exc.code)
+        else:
+            reply("cloud_done", id=request_id, data=result)
+
+    def _handle_cloud_download(self, reply: Callable, request_id: int, frame: dict) -> None:
+        from pathlib import Path
+
+        endpoint = frame["endpoint"]
+        try:
+            token = self._cloud_credential(endpoint).load()
+        except (CredentialError, UnsupportedPlatformError, ValueError, OSError):
+            reply("rejected", id=request_id, code="credential_error")
+            return
+        if not token:
+            reply("rejected", id=request_id, code="credential_missing")
+            return
+        try:
+            result = cloud_download_artifact(
+                endpoint,
+                token,
+                frame["sessionId"],
+                frame["artifactName"],
+                Path(frame["destPath"]),
+                allow_loopback_origin=self._cloud_origin_override(),
+            )
+        except (CloudWorkspaceError, OSError) as exc:
+            code = exc.code if isinstance(exc, CloudWorkspaceError) else "io"
+            reply("rejected", id=request_id, code=code)
+        else:
+            reply("cloud_downloaded", id=request_id, data=result)
+
+    def _handle_agent_turn(self, source: BinaryIO, reply: Callable, frame: dict) -> None:
+        request_id = frame["id"]
+        reply("accepted", id=request_id)
+        try:
+            config, custom_prompt = self._configuration()
+            provider = create_chat_provider(config.access_method)
+            key = self._credential(config)
+        except (CredentialError, UnsupportedPlatformError):
+            reply("failed", id=request_id, code="credential_error")
+            return
+        except ProviderUnavailableError:
+            reply("failed", id=request_id, code="provider_unavailable")
+            return
+        except (ValueError, OSError, RuntimeError):
+            reply("failed", id=request_id, code="config_error")
+            return
+        if not key:
+            reply("failed", id=request_id, code="credential_missing")
+            return
+
+        cancelled = Event()
+        execution = None
+
+        def watch_cancel() -> None:
+            try:
+                ctrl = read_frame(source)
+                if ctrl.get("kind") in ("cancel", "shutdown"):
+                    cancelled.set()
+            except (BadFrame, EOFError, OSError):
+                pass
+            cancelled.set()
+            if execution is not None:
+                execution.stop()
+
+        Thread(target=watch_cancel, daemon=True).start()
+
+        base_sys = frame.get("systemPrompt") or custom_prompt or CHAT_SYSTEM_PROMPT
+        sections = [str(base_sys)]
+        if isinstance(frame.get("projectInstruction"), str) and frame["projectInstruction"].strip():
+            sections.append(f"[项目专属指令]\n{frame['projectInstruction'].strip()}")
+        if isinstance(frame.get("memory"), str) and frame["memory"].strip():
+            sections.append(frame["memory"].strip())
+        context = [{"role": "system", "content": "\n\n".join(sections)}]
+        for item in frame["messages"][:48]:
+            if isinstance(item, dict) and item.get("role") in ("user", "assistant", "tool"):
+                context.append(item)
+        tools = [t for t in frame["tools"][:32] if isinstance(t, dict)]
+
+        execution = ProviderExecution(provider, ChatRequest(config, key, context, tools=tools or None))
+        if cancelled.is_set():
+            execution.stop()
+
+        seq = 0
+        total = 0
+
+        def emit(text: str) -> None:
+            nonlocal seq, total
+            total += len(text.encode("utf-8"))
+            if total > ANSWER_LIMIT or seq >= 16000:
+                raise ProviderRequestError("回答超出长度限制。", "response_limit")
+            for start in range(0, len(text), 512):
+                reply("chunk", id=request_id, seq=seq, text=text[start:start + 512])
+                seq += 1
+
+        result = execution.run(emit)
+        if result is None:
+            reply("failed", id=request_id, code="internal_error")
+            return
+        if result.status == "completed":
+            calls = [
+                {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                for tc in getattr(result, "tool_calls", ())
+            ]
+            reply("agent_result", id=request_id, data={"text": result.answer, "tool_calls": calls})
+        else:
+            error = {"code": result.code} if result.code else {}
+            reply(result.status, id=request_id, **error)
 
     def _handle_web_fetch(self, reply: Callable, request_id: int, url: str) -> None:
         try:

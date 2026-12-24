@@ -30,6 +30,9 @@ def main() -> int:
             def _web_fetch_origin_override(self) -> str | None:
                 return origin
 
+            def _cloud_origin_override(self) -> str | None:
+                return os.environ.get("NAIWA_CLOUD_FIXTURE_ORIGIN") or origin
+
             def _configuration(self):
                 effective, prompt = super()._configuration()
                 return replace(effective, base_url=origin, timeout_seconds=1), prompt

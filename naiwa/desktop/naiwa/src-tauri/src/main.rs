@@ -13,6 +13,7 @@ mod capture;
 mod capture_pixels;
 #[cfg(windows)]
 mod child_job;
+mod cloud_workspace;
 mod error;
 #[cfg(windows)]
 mod file_picker;
@@ -20,6 +21,7 @@ mod history;
 #[cfg(windows)]
 mod hotkeys;
 mod ipc;
+mod local_computer;
 mod local_tools;
 mod mcp;
 mod memory;
@@ -159,6 +161,9 @@ fn exit_application(app: &tauri::AppHandle) {
         return;
     }
     app.state::<AiService>().shutdown();
+    app.state::<local_computer::LocalComputerStore>().shutdown();
+    app.state::<cloud_workspace::CloudWorkspaceStore>()
+        .shutdown();
     app.state::<schedules::ScheduleStore>().notify_shutdown();
     app.state::<voice::Voice>().shutdown();
     app.state::<capture::Capture>().discard();
@@ -197,6 +202,8 @@ fn main() {
         .manage(schedules::ScheduleStore::default())
         .manage(local_tools::LocalToolsStore::default())
         .manage(mcp::McpStore::default())
+        .manage(local_computer::LocalComputerStore::default())
+        .manage(cloud_workspace::CloudWorkspaceStore::default())
         .manage(ui_preferences::UiPreferences::default());
     #[cfg(windows)]
     let builder = builder
@@ -229,6 +236,12 @@ fn main() {
             plugins::plugins_manage,
             schedules::schedules_manage,
             mcp::extensions_manage,
+            local_computer::local_computer_run,
+            local_computer::local_computer_decide,
+            local_computer::local_computer_cancel,
+            cloud_workspace::cloud_workspace_manage,
+            cloud_workspace::cloud_workspace_run,
+            cloud_workspace::cloud_workspace_cancel,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             avatar::personal::chat_personalization,
@@ -258,6 +271,12 @@ fn main() {
         plugins::plugins_manage,
         schedules::schedules_manage,
         mcp::extensions_manage,
+        local_computer::local_computer_run,
+        local_computer::local_computer_decide,
+        local_computer::local_computer_cancel,
+        cloud_workspace::cloud_workspace_manage,
+        cloud_workspace::cloud_workspace_run,
+        cloud_workspace::cloud_workspace_cancel,
         ui_preferences::appearance_preferences
     ]);
 

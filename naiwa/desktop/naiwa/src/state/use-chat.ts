@@ -138,6 +138,25 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
     return current.current ? linearTurn(current.current.messages, id)?.question : undefined
   }
 
+  async function recordExternalTurn(question: string, answer: string) {
+    let session = current.current
+    if (!session) {
+      const { mode, model } = aiStatus ?? previewModes
+      const created = await backend.create(mode, model)
+      acceptWorkspace(created)
+      session = created.active
+    }
+    if (!session) return
+    const nextId = session.messages.reduce((max, message) => Math.max(max, message.id), 0) + 1
+    const updated: Message[] = [
+      ...session.messages,
+      { id: nextId, author: 'user', body: question, status: 'completed' },
+      { id: nextId + 1, author: 'assistant', body: answer, status: 'completed' },
+    ]
+    const saved = await backend.put(session, updated)
+    acceptSession({ ...saved, messages: updated })
+  }
+
   function send(
     text: string,
     revision?: number,
@@ -248,5 +267,5 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
   return { messages, activeReply, busy: activeReply !== null || active.current !== null, stopping, loading, mutating, notice, setNotice,
     activeSession: workspace.active, sessions: query.trim() ? filtered : workspace.sessions,
     historyEnabled: workspace.enabled, restoreLast: workspace.restore_last, query, setQuery,
-    send, stop, newChat, select, rename, remove, clearHistory, clearSavedHistory, setPreferences, clearMessages, removeTurn, questionFor }
+    send, stop, newChat, select, rename, remove, clearHistory, clearSavedHistory, setPreferences, clearMessages, removeTurn, questionFor, recordExternalTurn }
 }

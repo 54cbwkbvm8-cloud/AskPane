@@ -56,7 +56,7 @@ impl Drop for Reservation<'_> {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
     role: String,
@@ -180,6 +180,49 @@ pub enum Code {
     HttpError,
     UnsupportedContent,
     EmptyContent,
+    ToolsUnsupported,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AgentToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AgentTurnOutcome {
+    pub text: String,
+    #[serde(default)]
+    pub tool_calls: Vec<AgentToolCall>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CloudHealthInfo {
+    pub endpoint: String,
+    pub status: String,
+    pub protocol_version: u32,
+    pub runtime: String,
+    pub os: String,
+    pub max_task_seconds: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CloudArtifactInfo {
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CloudTaskResult {
+    pub session_id: String,
+    pub task_id: String,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub output: String,
+    #[serde(default)]
+    pub artifacts: Vec<CloudArtifactInfo>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -686,6 +729,342 @@ impl AiService {
             Terminal::Cancelled => Err(Error::Cancelled),
             Terminal::TimedOut { .. } => Err(Error::Timeout),
             Terminal::Failed { .. } => Err(Error::AiConfiguration),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn agent_turn(
+        &self,
+        messages: Vec<Value>,
+        tools: Vec<Value>,
+        system_prompt: String,
+        memory: Option<String>,
+        project_instruction: Option<String>,
+        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+        mut on_delta: impl FnMut(String),
+    ) -> Result<AgentTurnOutcome, Error> {
+        let (_reservation, mut shutdown_cancel) = self.reserve(0, 0)?;
+        if *cancel_rx.borrow() {
+            return Err(Error::Cancelled);
+        }
+        let mut command = worker_command()?;
+        #[cfg(windows)]
+        let (mut child, _job) = crate::child_job::spawn(&mut command).await?;
+        #[cfg(not(windows))]
+        let mut child = command.spawn()?;
+        let mut stdin = child.stdin.take().ok_or(Error::Io)?;
+        let mut stdout = child.stdout.take().ok_or(Error::Io)?;
+
+        let mut payload = json!({
+            "v": VERSION,
+            "kind": "agent_turn",
+            "id": 1,
+            "messages": messages,
+            "tools": tools,
+            "systemPrompt": system_prompt,
+        });
+        if let Some(mem) = memory.as_deref().filter(|s| !s.trim().is_empty()) {
+            payload["memory"] = Value::String(mem.to_owned());
+        }
+        if let Some(instr) = project_instruction
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            payload["projectInstruction"] = Value::String(instr.to_owned());
+        }
+
+        let ready = timeout(START_LIMIT, async {
+            handshake(&mut stdout).await?;
+            ipc::write(&mut stdin, &payload, FRAME_LIMIT).await?;
+            let accepted: Frame = ipc::read(&mut stdout, FRAME_LIMIT).await?;
+            if accepted.v != VERSION || accepted.kind != "accepted" {
+                return Err(Error::Protocol);
+            }
+            Ok(())
+        });
+        tokio::select! {
+            biased;
+            _ = &mut shutdown_cancel => {
+                let _ = child.kill().await;
+                return Err(Error::Cancelled);
+            }
+            _ = cancel_rx.changed() => {
+                let _ = child.kill().await;
+                return Err(Error::Cancelled);
+            }
+            res = ready => res.map_err(|_| Error::Timeout)??,
+        }
+
+        let outcome = loop {
+            let next_frame = ipc::read::<Frame>(&mut stdout, FRAME_LIMIT);
+            tokio::select! {
+                biased;
+                _ = &mut shutdown_cancel => {
+                    let _ = child.kill().await;
+                    break Err(Error::Cancelled);
+                }
+                _ = cancel_rx.changed() => {
+                    let _ = ipc::write(&mut stdin, &json!({"v": VERSION, "kind": "cancel", "id": 1}), FRAME_LIMIT).await;
+                    let _ = child.kill().await;
+                    break Err(Error::Cancelled);
+                }
+                res = timeout(REQUEST_LIMIT, next_frame) => {
+                    let frame = match res {
+                        Ok(Ok(f)) => f,
+                        Ok(Err(e)) => break Err(e),
+                        Err(_) => {
+                            let _ = child.kill().await;
+                            break Err(Error::Timeout);
+                        }
+                    };
+                    if frame.v != VERSION {
+                        break Err(Error::Protocol);
+                    }
+                    match frame.kind.as_str() {
+                        "chunk" => {
+                            if let Some(text) = frame.text {
+                                on_delta(text);
+                            }
+                        }
+                        "agent_result" => {
+                            let data = frame.data.ok_or(Error::Protocol)?;
+                            let parsed: AgentTurnOutcome = serde_json::from_value(data).map_err(|_| Error::Protocol)?;
+                            break Ok(parsed);
+                        }
+                        "cancelled" => break Err(Error::Cancelled),
+                        "timed_out" => break Err(Error::Timeout),
+                        "failed" | "rejected" => {
+                            if matches!(frame.code, Some(Code::UnsupportedModel | Code::ToolsUnsupported | Code::InvalidRequest)) {
+                                break Err(Error::BadInput);
+                            }
+                            break Err(Error::AiConfiguration);
+                        }
+                        _ => break Err(Error::Protocol),
+                    }
+                }
+            }
+        };
+        drop(stdin);
+        let _ = timeout(EXIT_LIMIT, child.wait()).await;
+        outcome
+    }
+
+    pub async fn cloud_save_token(&self, endpoint: String, token: String) -> Result<(), Error> {
+        if token.is_empty() || token.len() > 512 || !token.bytes().all(|b| (33..=126).contains(&b))
+        {
+            return Err(Error::BadInput);
+        }
+        let reply = self
+            .control(json!({
+                "v": VERSION, "kind": "cloud_save_token", "id": 1,
+                "endpoint": endpoint, "token": token
+            }))
+            .await?;
+        match (reply.kind.as_str(), reply.code) {
+            ("saved", None) => Ok(()),
+            _ => Err(Error::AiConfiguration),
+        }
+    }
+
+    pub async fn cloud_delete_token(&self, endpoint: String) -> Result<(), Error> {
+        let reply = self
+            .control(json!({
+                "v": VERSION, "kind": "cloud_delete_token", "id": 1, "endpoint": endpoint
+            }))
+            .await?;
+        match (reply.kind.as_str(), reply.code) {
+            ("deleted", None) => Ok(()),
+            _ => Err(Error::AiConfiguration),
+        }
+    }
+
+    pub async fn cloud_token_status(&self, endpoint: String) -> Result<bool, Error> {
+        let reply = self
+            .control(json!({
+                "v": VERSION, "kind": "cloud_token_status", "id": 1, "endpoint": endpoint
+            }))
+            .await?;
+        match (reply.kind.as_str(), reply.data) {
+            ("cloud_status", Some(data)) => {
+                Ok(data.get("credential").and_then(Value::as_str) == Some("configured"))
+            }
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    pub async fn cloud_health(&self, endpoint: String) -> Result<CloudHealthInfo, Error> {
+        let reply = self
+            .control_with_budget(
+                json!({ "v": VERSION, "kind": "cloud_health", "id": 1, "endpoint": endpoint }),
+                Duration::from_secs(15),
+            )
+            .await?;
+        match (reply.kind.as_str(), reply.data, reply.code) {
+            ("cloud_health", Some(data), None) => {
+                serde_json::from_value(data).map_err(|_| Error::Protocol)
+            }
+            ("rejected", None, Some(Code::BadInput | Code::UnsafeUrl | Code::RedirectBlocked)) => {
+                Err(Error::BadInput)
+            }
+            ("rejected", None, Some(_)) => Err(Error::Io),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn cloud_exec(
+        &self,
+        endpoint: String,
+        session_id: Option<String>,
+        command: String,
+        args: Vec<String>,
+        write_file: Option<(String, String)>,
+        timeout_seconds: u16,
+        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+        mut on_log: impl FnMut(String, String),
+    ) -> Result<CloudTaskResult, Error> {
+        let (_reservation, mut shutdown_cancel) = self.reserve(0, 0)?;
+        if *cancel_rx.borrow() {
+            return Err(Error::Cancelled);
+        }
+        let mut cmd = worker_command()?;
+        #[cfg(windows)]
+        let (mut child, _job) = crate::child_job::spawn(&mut cmd).await?;
+        #[cfg(not(windows))]
+        let mut child = cmd.spawn()?;
+        let mut stdin = child.stdin.take().ok_or(Error::Io)?;
+        let mut stdout = child.stdout.take().ok_or(Error::Io)?;
+
+        let mut payload = json!({
+            "v": VERSION,
+            "kind": "cloud_exec",
+            "id": 1,
+            "endpoint": endpoint,
+            "command": command,
+            "args": args,
+            "timeoutSeconds": timeout_seconds,
+        });
+        if let Some(sid) = session_id {
+            payload["sessionId"] = Value::String(sid);
+        }
+        if let Some((name, content)) = write_file {
+            payload["writeFile"] = json!({ "name": name, "content": content });
+        }
+
+        let ready = timeout(START_LIMIT, async {
+            handshake(&mut stdout).await?;
+            ipc::write(&mut stdin, &payload, FRAME_LIMIT).await?;
+            let accepted: Frame = ipc::read(&mut stdout, FRAME_LIMIT).await?;
+            if accepted.v != VERSION {
+                return Err(Error::Protocol);
+            }
+            if accepted.kind == "rejected" {
+                return Err(match accepted.code {
+                    Some(Code::CredentialMissing | Code::CredentialError) => Error::AiConfiguration,
+                    _ => Error::BadInput,
+                });
+            }
+            if accepted.kind != "accepted" {
+                return Err(Error::Protocol);
+            }
+            Ok(())
+        });
+        tokio::select! {
+            biased;
+            _ = &mut shutdown_cancel => {
+                let _ = child.kill().await;
+                return Err(Error::Cancelled);
+            }
+            _ = cancel_rx.changed() => {
+                let _ = child.kill().await;
+                return Err(Error::Cancelled);
+            }
+            res = ready => res.map_err(|_| Error::Timeout)??,
+        }
+
+        let budget = Duration::from_secs(u64::from(timeout_seconds) + 20);
+        let outcome = loop {
+            let next_frame = ipc::read::<Frame>(&mut stdout, FRAME_LIMIT);
+            tokio::select! {
+                biased;
+                _ = &mut shutdown_cancel => {
+                    let _ = child.kill().await;
+                    break Err(Error::Cancelled);
+                }
+                _ = cancel_rx.changed() => {
+                    let _ = ipc::write(&mut stdin, &json!({"v": VERSION, "kind": "cancel", "id": 1}), FRAME_LIMIT).await;
+                    let _ = timeout(Duration::from_secs(2), ipc::read::<Frame>(&mut stdout, FRAME_LIMIT)).await;
+                    let _ = child.kill().await;
+                    break Err(Error::Cancelled);
+                }
+                res = timeout(budget, next_frame) => {
+                    let frame = match res {
+                        Ok(Ok(f)) => f,
+                        Ok(Err(e)) => break Err(e),
+                        Err(_) => {
+                            let _ = child.kill().await;
+                            break Err(Error::Timeout);
+                        }
+                    };
+                    if frame.v != VERSION {
+                        break Err(Error::Protocol);
+                    }
+                    match frame.kind.as_str() {
+                        "cloud_log" => {
+                            if let Some(data) = frame.data {
+                                let stream = data.get("stream").and_then(Value::as_str).unwrap_or("stdout").to_owned();
+                                let text = data.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+                                on_log(stream, text);
+                            }
+                        }
+                        "cloud_done" => {
+                            let data = frame.data.ok_or(Error::Protocol)?;
+                            let parsed: CloudTaskResult = serde_json::from_value(data).map_err(|_| Error::Protocol)?;
+                            break Ok(parsed);
+                        }
+                        "failed" | "rejected" => {
+                            break Err(match frame.code {
+                                Some(Code::ApiKeyInvalid | Code::CredentialMissing) => Error::AiConfiguration,
+                                Some(Code::BadInput | Code::UnsafeUrl | Code::RedirectBlocked) => Error::BadInput,
+                                _ => Error::Io,
+                            });
+                        }
+                        _ => break Err(Error::Protocol),
+                    }
+                }
+            }
+        };
+        drop(stdin);
+        let _ = timeout(EXIT_LIMIT, child.wait()).await;
+        outcome
+    }
+
+    pub async fn cloud_download(
+        &self,
+        endpoint: String,
+        session_id: String,
+        artifact_name: String,
+        dest_path: String,
+    ) -> Result<u64, Error> {
+        let reply = self
+            .control_with_budget(
+                json!({
+                    "v": VERSION,
+                    "kind": "cloud_download",
+                    "id": 1,
+                    "endpoint": endpoint,
+                    "sessionId": session_id,
+                    "artifactName": artifact_name,
+                    "destPath": dest_path,
+                }),
+                Duration::from_secs(35),
+            )
+            .await?;
+        match (reply.kind.as_str(), reply.data) {
+            ("cloud_downloaded", Some(data)) => {
+                Ok(data.get("size_bytes").and_then(Value::as_u64).unwrap_or(0))
+            }
+            _ => Err(Error::Io),
         }
     }
 

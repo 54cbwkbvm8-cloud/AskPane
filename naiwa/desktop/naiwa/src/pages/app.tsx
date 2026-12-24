@@ -30,6 +30,22 @@ import {
 import { loadProfileAvatar } from '../components/profile-avatar'
 import { Settings } from './settings'
 import { PluginToolDialog, WorkspaceModule, type ActivePluginContext, type WorkspaceModulePage } from './workspace-modules'
+import { CloudAgentPanel, LocalAgentPanel } from '../components/agent-cards'
+import {
+  cancelCloudWorkspace,
+  cancelLocalComputer,
+  decideLocalApproval,
+  emptyCloudSnapshot,
+  manageCloudWorkspace,
+  runCloudWorkspace,
+  runLocalComputer,
+  type AgentStepItem,
+  type CloudArtifactInfo,
+  type CloudSnapshot,
+  type PendingApproval,
+} from '../state/agent'
+import { defaultExtensionsSnapshot, manageExtensions, type ExtensionsSnapshot } from '../state/extensions'
+import { contextFor } from '../state/conversation'
 import {
   BUILTIN_CITATION,
   BUILTIN_CODE_REVIEW,
@@ -145,6 +161,15 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [projectFilePicker, setProjectFilePicker] = useState<ProjectFileEntry[] | null>(null)
   const [activePluginContext, setActivePluginContext] = useState<ActivePluginContext | null>(null)
   const [chatPluginTool, setChatPluginTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
+  const [extSnapshot, setExtSnapshot] = useState<ExtensionsSnapshot>(defaultExtensionsSnapshot)
+  const [cloudSnapshot, setCloudSnapshot] = useState<CloudSnapshot>(emptyCloudSnapshot)
+  const [localRunning, setLocalRunning] = useState(false)
+  const [localSteps, setLocalSteps] = useState<AgentStepItem[]>([])
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null)
+  const [cloudRunning, setCloudRunning] = useState(false)
+  const [cloudLogs, setCloudLogs] = useState<string[]>([])
+  const [cloudSessionId, setCloudSessionId] = useState<string | null>(null)
+  const [cloudArtifacts, setCloudArtifacts] = useState<CloudArtifactInfo[]>([])
   const [memorySnapshot, setMemorySnapshot] = useState<MemorySnapshot>({ schema_version: 1, enabled: true, items: [] })
   const [memoryDraft, setMemoryDraft] = useState<{ content: string; category: MemoryCategory } | null>(null)
   const [memorySaving, setMemorySaving] = useState(false)
@@ -202,6 +227,12 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     }).catch(() => undefined)
     void manageSchedules({ kind: 'read' }).then(reply => {
       if (active && reply.kind === 'snapshot') setScheduleSnapshot(reply.snapshot)
+    }).catch(() => undefined)
+    void manageExtensions({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setExtSnapshot(reply.snapshot)
+    }).catch(() => undefined)
+    void manageCloudWorkspace({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setCloudSnapshot(reply.snapshot)
     }).catch(() => undefined)
     return () => { active = false }
   }, [])
@@ -618,10 +649,139 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     requestAnimationFrame(() => editor.current?.focus())
   }
 
+  function submitLocalAgent(prompt: string) {
+    setLocalRunning(true)
+    setLocalSteps([])
+    setPendingApproval(null)
+    setNotice('')
+    setDraft('')
+    let streamed = ''
+    void runLocalComputer(
+      {
+        prompt,
+        history: contextFor(messages),
+        project_id: activeProject?.id ?? null,
+        root_dir: activeProject?.directory ?? extSnapshot.config.allowed_roots[0] ?? null,
+      },
+      ev => {
+        switch (ev.kind) {
+          case 'step_started':
+            setLocalSteps(prev => [...prev, {
+              key: `${ev.step}-${ev.tool}-${prev.length}`,
+              step: ev.step,
+              tool: ev.tool,
+              read_only: ev.read_only,
+              target: ev.target,
+              summary: ev.summary,
+              status: 'running',
+            }])
+            break
+          case 'approval_required':
+            setPendingApproval({
+              approval_id: ev.approval_id,
+              step: ev.step,
+              action_kind: ev.action_kind,
+              tool: ev.tool,
+              target: ev.target,
+              detail: ev.detail,
+            })
+            setLocalSteps(prev => prev.map((item, idx) => idx === prev.length - 1 ? { ...item, status: 'waiting_approval' } : item))
+            break
+          case 'step_finished':
+            setPendingApproval(null)
+            setLocalSteps(prev => prev.map((item, idx) => idx === prev.length - 1 ? {
+              ...item,
+              status: ev.status === 'ok' ? 'ok' : ev.status === 'rejected' ? 'rejected' : 'error',
+              duration_ms: ev.duration_ms,
+              output_preview: ev.output_preview,
+            } : item))
+            break
+          case 'text_delta':
+            streamed += ev.text
+            break
+          case 'completed':
+            setPendingApproval(null)
+            void chat.recordExternalTurn(prompt, ev.final_text || streamed || '已完成本地电脑任务。')
+            break
+          case 'failed':
+            setPendingApproval(null)
+            setNotice(ev.message || safeMessage(ev.code))
+            break
+          case 'cancelled':
+            setPendingApproval(null)
+            setNotice(t('chat.stopped'))
+            break
+        }
+      },
+    ).catch(error => setNotice(safeMessage(error))).finally(() => {
+      setLocalRunning(false)
+      setPendingApproval(null)
+    })
+  }
+
+  function submitCloudCommand(command: string, args: string[]) {
+    setCloudRunning(true)
+    setCloudLogs([])
+    setNotice('')
+    void runCloudWorkspace(
+      { kind: 'command', session_id: cloudSessionId, command, args },
+      ev => {
+        if (ev.kind === 'log') setCloudLogs(prev => [...prev, ev.text])
+        else if (ev.kind === 'task_finished') {
+          setCloudSessionId(ev.result.session_id)
+          setCloudArtifacts(ev.result.artifacts)
+        } else if (ev.kind === 'completed') {
+          if (ev.session_id) setCloudSessionId(ev.session_id)
+          if (ev.artifacts.length) setCloudArtifacts(ev.artifacts)
+          void chat.recordExternalTurn(`$ ${command} ${args.join(' ')}`.trim(), ev.final_text)
+        } else if (ev.kind === 'failed') {
+          setNotice(ev.message || safeMessage(ev.code))
+        } else if (ev.kind === 'cancelled') {
+          setNotice(t('chat.stopped'))
+        }
+      },
+    ).catch(error => setNotice(safeMessage(error))).finally(() => setCloudRunning(false))
+  }
+
+  function submitCloudAgent(prompt: string) {
+    setCloudRunning(true)
+    setCloudLogs([])
+    setNotice('')
+    setDraft('')
+    let streamed = ''
+    void runCloudWorkspace(
+      { kind: 'agent', prompt, session_id: cloudSessionId, history: contextFor(messages), project_id: activeProject?.id ?? null },
+      ev => {
+        if (ev.kind === 'log') setCloudLogs(prev => [...prev, ev.text])
+        else if (ev.kind === 'task_finished') {
+          setCloudSessionId(ev.result.session_id)
+          setCloudArtifacts(ev.result.artifacts)
+        } else if (ev.kind === 'text_delta') streamed += ev.text
+        else if (ev.kind === 'completed') {
+          if (ev.session_id) setCloudSessionId(ev.session_id)
+          if (ev.artifacts.length) setCloudArtifacts(ev.artifacts)
+          void chat.recordExternalTurn(prompt, ev.final_text || streamed || '已完成云端沙箱任务。')
+        } else if (ev.kind === 'failed') {
+          setNotice(ev.message || safeMessage(ev.code))
+        } else if (ev.kind === 'cancelled') {
+          setNotice(t('chat.stopped'))
+        }
+      },
+    ).catch(error => setNotice(safeMessage(error))).finally(() => setCloudRunning(false))
+  }
+
   function submit(ids?: number[], imageGrant?: string) {
     const cleanDraft = draft.trim()
     const payloadText = cleanDraft || (imageGrant ? '请分析这张图片。' : ids?.length ? '请分析这些附件。' : '')
     if (!payloadText) return false
+    if (composerMode === 'local_computer' && !ids?.length && !imageGrant) {
+      submitLocalAgent(payloadText)
+      return true
+    }
+    if (composerMode === 'cloud_computer' && !ids?.length && !imageGrant) {
+      submitCloudAgent(payloadText)
+      return true
+    }
     const extra = (activeProject || activePluginContext)
       ? { projectId: activeProject?.id, pluginContext: activePluginContext?.context }
       : undefined
@@ -760,10 +920,12 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const topic = chat.activeSession?.title === '新对话' || !chat.activeSession?.title
     ? t('title.currentChat') : chat.activeSession.title
   const activeModeLabel = composerMode === 'local_computer'
-    ? `${t('mode.localComputer')} · ${t('mode.previewBadge')}`
+    ? t('mode.localComputer')
     : composerMode === 'cloud_computer'
-      ? `${t('mode.cloudComputer')} · ${t('mode.previewBadge')}`
+      ? t('mode.cloudComputer')
       : t('mode.chat')
+  const anyBusy = busy || localRunning || cloudRunning
+  const authorizedRoot = activeProject?.directory ?? extSnapshot.config.allowed_roots[0] ?? null
   const activeProvider: AiProvider = native
     ? (aiStatus?.compatible_origin ? 'compatible' : (aiStatus?.provider ?? localProvider))
     : localProvider
@@ -916,10 +1078,35 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     }}>{t('model.configureKeyNow')}</Button>
                     <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setProviderPrompt(null)}><Icon name="close" /></Button>
                   </div></div>}
-                  {composerMode !== 'chat' && <div className="column"><div className="chat-banner" role="status">
-                    <Icon name={composerMode === 'local_computer' ? 'laptop' : 'cloud'} />
-                    <span>{t('chat.previewModeBanner', { mode: composerMode === 'local_computer' ? t('mode.localComputer') : t('mode.cloudComputer') })}</span>
-                  </div></div>}
+                  {composerMode === 'local_computer' && <LocalAgentPanel
+                    authorizedRoot={authorizedRoot}
+                    steps={localSteps}
+                    pendingApproval={pendingApproval}
+                    running={localRunning}
+                    onApprove={(id, allow) => {
+                      setPendingApproval(null)
+                      void decideLocalApproval(id, allow).catch(error => setNotice(safeMessage(error)))
+                    }}
+                    onPickRoot={native ? () => {
+                      void manageExtensions({ kind: 'pick_allowed_root' }).then(reply => {
+                        if (reply.kind === 'snapshot') setExtSnapshot(reply.snapshot)
+                      }).catch(error => setNotice(safeMessage(error)))
+                    } : undefined}
+                    onOpenExtensions={() => navigate('extensions')} />}
+                  {composerMode === 'cloud_computer' && <CloudAgentPanel
+                    snapshot={cloudSnapshot}
+                    running={cloudRunning}
+                    logs={cloudLogs}
+                    sessionId={cloudSessionId}
+                    artifacts={cloudArtifacts}
+                    onOpenSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('cloud'); navigate('settings') }}
+                    onRunCommand={submitCloudCommand}
+                    onCancel={() => { void cancelCloudWorkspace().catch(() => undefined) }}
+                    onDownloadArtifact={(sid, name) => {
+                      void manageCloudWorkspace({ kind: 'download_artifact', session_id: sid, artifact_name: name }).then(reply => {
+                        if (reply.kind === 'downloaded') setNotice(isEn ? `Saved artifact to ${reply.path}` : `已下载产物至：${reply.path}`)
+                      }).catch(error => { if (error !== 'cancelled') setNotice(safeMessage(error)) })
+                    }} />}
                   {memoryToast && <div className="column"><div className="chat-banner memory-banner" role="status">
                     <Icon name="memory" />
                     <span>{memoryToast.text}</span>
@@ -932,7 +1119,11 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setMemoryToast(null)}><Icon name="close" /></Button>
                   </div></div>}
                   {(effectiveNotice || chat.notice || invalid) && <div className="column"><ErrorState>{effectiveNotice || chat.notice || '问题超过 2,000 字节，请缩短后发送。'}</ErrorState></div>}
-                  <Composer draft={draft} busy={busy} stopping={chat.stopping} invalid={invalid || chat.loading || chat.mutating || attachments.parsing} onDraft={setDraft} onSend={send} onStop={chat.stop} editor={editor}
+                  <Composer draft={draft} busy={anyBusy} stopping={chat.stopping} invalid={invalid || chat.loading || chat.mutating || attachments.parsing} onDraft={setDraft} onSend={send} onStop={() => {
+                    if (localRunning) void cancelLocalComputer()
+                    if (cloudRunning) void cancelCloudWorkspace()
+                    chat.stop()
+                  }} editor={editor}
                     composerMode={composerMode} onComposerModeChange={setComposerMode}
                     selectedModel={displayedModel} activeModel={activeModel} activeProvider={activeProvider}
                     credentials={aiStatus?.credentials} compatibleOrigin={aiStatus?.compatible_origin}
@@ -972,6 +1163,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                 emphasis={emphasis} setEmphasis={choice => applyAppearance({ emphasis: choice })} fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
                 userAvatar={userAvatar} onAvatarChange={setUserAvatar} assistantAvatar={assistantAvatar} onAssistantChange={setAssistantAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
                 memorySnapshot={memorySnapshot} onMemoryAction={handleMemoryAction}
+                onCloudChanged={setCloudSnapshot}
                 thinkingEffort={effectiveThinking} onThinkingEffortSync={effort => { setLocalThinking(effort); if (native) refreshService() }}
                 onHistory={async (enabled, restoreLast) => {
                   const changed = await chat.setPreferences(enabled, restoreLast)

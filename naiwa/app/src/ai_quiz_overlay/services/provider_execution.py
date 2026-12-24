@@ -18,6 +18,7 @@ class Terminal:
     answer: str
     code: str | None = None
     message: str = ""
+    tool_calls: tuple = ()
 
 
 class ProviderExecution:
@@ -46,6 +47,7 @@ class ProviderExecution:
             return None
 
         parts: list[str] = []
+        captured_calls: tuple = ()
         log_event("api_request_started")
         try:
             if self._stop.is_set():
@@ -63,6 +65,7 @@ class ProviderExecution:
                     if text:
                         parts.append(text)
                         on_chunk(text)
+                captured_calls = tuple(getattr(stream, "tool_calls", ()))
             finally:
                 with self._lock:
                     self._stream = None
@@ -84,4 +87,4 @@ class ProviderExecution:
             self._finished = True
         if status in ("completed", "cancelled"):
             log_event(f"api_request_{status}")
-        return Terminal(status, "".join(parts), code, message)
+        return Terminal(status, "".join(parts), code, message, captured_calls)

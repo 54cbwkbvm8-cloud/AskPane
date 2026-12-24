@@ -1,5 +1,3 @@
-#![allow(dead_code)] // Stage 4 local_computer agent calls all public tool primitives below.
-
 use crate::{error::Error, projects, ui_preferences};
 use serde::{Deserialize, Serialize};
 use std::{

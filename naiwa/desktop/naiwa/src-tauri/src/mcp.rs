@@ -1,5 +1,3 @@
-#![allow(dead_code)] // Stage 4 local_computer agent calls mcp_handshake_and_call & call_server_tool.
-
 use crate::{error::Error, local_tools::LocalToolsStore, projects, ui_preferences};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
