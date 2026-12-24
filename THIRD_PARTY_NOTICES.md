@@ -1,8 +1,10 @@
-# AskPane · 1.1.0-rc.4
+# AskPane · 1.2.0-rc.1
 
-当前版本请查阅[第三方声明、上游来源与排除项](naiwa/desktop/naiwa/distribution/NOTICE.md)、[随附许可](naiwa/desktop/naiwa/distribution)和[发行附件](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.1.0-rc.4)。安装后可在 sidecars/notices 与 sidecars/python/THIRD_PARTY_NOTICES.txt 查阅。
+当前版本请查阅[第三方声明、上游来源与排除项](naiwa/desktop/naiwa/distribution/NOTICE.md)、[随附许可目录](naiwa/desktop/naiwa/distribution)和[发行附件](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.2.0-rc.1)（含 `AskPane-1.2.0-rc.1-THIRD-PARTY-LICENSES.zip`）。安装后可在 `sidecars/notices` 与 `sidecars/python/THIRD_PARTY_NOTICES.txt` 查阅完整声明。
 
-项目源码保留原 [MIT 许可](LICENSE)。AskPane 图标、头像、海报和分享图由项目所有者通过 AskPane-BrandKit.zip 提供并指定用于本项目，未在此授予独立品牌使用权。旧版素材的权利不因本次更新改变。下文为历史版本记录。
+项目源码保留原 [MIT 许可](LICENSE)。AskPane 图标、头像、海报和分享图由项目所有者通过 `AskPane-BrandKit.zip` 提供并指定用于本项目，未在此授予独立品牌使用权。
+
+随附的静音 `.NET 10` 桌宠基于原桌宠程序（MIT，LIN4RUN，见 `naiwa/pet-src/LICENSE` 与 `sidecars/pet/LICENSE`）及 Microsoft `.NETCore.App` / `WindowsDesktop.App` 运行时（许可与第三方声明见 `naiwa/desktop/naiwa/distribution/microsoft.*.txt`）。项目所有者于 2026-12-22 确认 AskPane 界面设计、桌宠形象及本人创作的 15 个 `.nwp` 配套动画包为其原创，允许本项目在开发及 Windows 发行构建中使用、打包和分发；3 个未核实的音频文件不包含在公开仓库与发行安装包内。此声明不扩大第三方权利范围，也不代表对原创性的独立鉴定。旧版历史提交中素材的权利不因本次更新改变。下文为历史版本记录。
 
 ---
 

@@ -6,15 +6,16 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [React](desktop/naiwa/src) | 聊天、设置、截图预览与用户确认 |
-| [Tauri / Rust](desktop/naiwa/src-tauri) | 窗口、快捷键、截图、SQLite、进程管理与系统权限 |
-| [Python](app/src/ai_quiz_overlay/services) | Provider、附件解析、本地语音和凭据管理 |
-| [协议](docs/AI_SERVICE_PROTOCOL.md) · [本机历史](docs/CHAT_DATA.md) | 接口、取消和数据边界 |
+| [React](desktop/naiwa/src) | 统一聊天、多厂商设置、项目/插件/定时/扩展、本地审批与云端日志界面 |
+| [Tauri / Rust](desktop/naiwa/src-tauri) | 窗口、快捷键、截图 OCR、SQLite、记忆、工作区持久化、stdio MCP、受控代理、进程与权限管理 |
+| [Python](app/src/ai_quiz_overlay/services) | DeepSeek/OpenAI/Anthropic/Google/兼容服务流式适配器、网页阅读器、附件/表格/引用工具、离线语音与 DPAPI 凭据管理 |
+| [云端工作区协议](../docs/CLOUD_WORKSPACE_PROTOCOL.md) · [参考服务端](../tools/cloud-workspace-server) | BYO 远端沙箱 HTTPS 协议 v1 与零外部依赖自托管实现 |
+| [协议](docs/AI_SERVICE_PROTOCOL.md) · [本机历史](docs/CHAT_DATA.md) | 内部侧车接口、取消和数据边界 |
 | [发行许可](desktop/naiwa/distribution/NOTICE.md) | 随包许可、源码和排除项 |
 
 ## 在 Windows x64 构建
 
-使用全新工作目录，安装 MSVC C++ 工作负载和 Windows SDK、WebView2、Rust MSVC、Node 24 与 CPython 3.11 x64。使用项目锁文件。下列历史 RC.1 命令仅用于了解构建结构，不可直接用于 RC.4 完整打包（RC.4 需要独立验证的桌宠运行时和升级守卫）。不要设置历史预览环境变量。RC.4 公开发行已恢复静音桌宠，需要 .NET 10 Windows x64 运行时及按清单核验的 15 个 NWP 源素材。
+使用全新工作目录，安装 MSVC C++ 工作负载和 Windows SDK、WebView2、Rust MSVC、Node 24、.NET 10 SDK 与 CPython 3.11 x64，并严格使用项目锁文件。下列命令展示了现代版构建骨架（完整 `1.2.0-rc.1` 安装包还需组装经校验的 `.NET 10` 静音桌宠运行时、15 个原创 `.nwp` 动画包及包含 `rc1..rc4-installed.tsv` 的升级守卫）。不要设置历史私有预览环境变量。
 
 ```powershell
 py -3.11-64 -m venv .venv
@@ -39,4 +40,4 @@ npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config 
 
 ## 贡献
 
-先搜索已有 Issue。提交改动时请说明复现方式、数据影响和相关测试。不要提交任何账号凭据、个人配置、工作区数据库、私有脚本、安装程序、机器日志或未知授权素材。RC.4 公开版仅包含授权的 15 个静音 NWP 原始动画包及桌宠源码，不纳入未核实音频、安装二进制或私人测试日志。历史文档中的旧名称、测试环境和旧下载方式不代表当前发布配置。
+先搜索已有 Issue。提交改动时请说明复现方式、数据影响和相关测试。不要提交任何账号凭据、个人配置、工作区数据库、私有脚本、安装程序、机器日志或未知授权素材。`1.2.0-rc.1` 公开版仅包含授权的 15 个静音 `.nwp` 原始动画包及桌宠源码，不纳入未核实音频、安装二进制或私人测试日志。历史文档中的旧名称、测试环境和旧下载方式不代表当前发布配置。
