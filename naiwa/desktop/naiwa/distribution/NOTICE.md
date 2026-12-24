@@ -1,6 +1,6 @@
 # AskPane · Third-party notices / 第三方声明
 
-AskPane 1.1.0-rc.4 · Windows x64 · 2026-12-22
+AskPane 1.2.0-rc.1 · Windows x64 · 2026-12-24
 
 本版采用仓库原有 MIT 源码许可，保留原作者声明。随附的许可原文及第三方权利优先适用于各自组件。AskPane 标识、头像、海报和分享图来自项目所有者提供的 AskPane-BrandKit.zip，按其指示用于本项目分发。此记录不代表额外的商标授权或对素材权属的独立证明。
 

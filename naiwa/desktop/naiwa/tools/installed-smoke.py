@@ -63,7 +63,7 @@ def settings_flow(owned, out, result, onboarding=False):
         assert ui.point('切换显隐', owned(), exists=True)
         show('个性化', '选择助手头像', 'personal')
         show('快捷键', '显示或隐藏窗口', 'shortcuts')
-        show('关于', 'v1.1.0-rc.4', 'about')
+        show('关于', 'v1.2.0-rc.1', 'about')
         result['public_edition'] = True
         return
     show('桌宠', '启动桌宠', None)
