@@ -12,6 +12,59 @@ const MAX_MESSAGE_BYTES: usize = 512 * 1024;
 #[derive(Default)]
 pub struct History(Mutex<Option<Store>>);
 
+impl History {
+    pub fn record_scheduled_turn(
+        &self,
+        app: &AppHandle,
+        title: &str,
+        prompt: &str,
+        answer: &str,
+    ) -> Result<u32, Error> {
+        let directory = crate::ui_preferences::directory(app)?;
+        let mut guard = self.0.lock().map_err(|_| Error::HistoryStorage)?;
+        if guard.is_none() {
+            std::fs::create_dir_all(&directory).map_err(|_| Error::HistoryStorage)?;
+            let mut store = Store::open(&directory.join("history-v1.sqlite3"))?;
+            if !store.restore_last {
+                store
+                    .db()
+                    .execute("UPDATE workspace SET active=NULL WHERE row_id=1", [])
+                    .map_err(db_error)?;
+            }
+            *guard = Some(store);
+        }
+        let store = guard.as_mut().ok_or(Error::HistoryStorage)?;
+        let db = store.db();
+        let clean_title: String = title.chars().filter(|c| !c.is_control()).take(64).collect();
+        let clean_title = if clean_title.trim().is_empty() {
+            "定时任务结果".to_owned()
+        } else {
+            clean_title
+        };
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        tx.execute(
+            "INSERT INTO conversations (title, custom_title, mode, model) VALUES (?1, 1, 'global_assistant', 'scheduled')",
+            params![clean_title],
+        )
+        .map_err(db_error)?;
+        let id = u32::try_from(tx.last_insert_rowid()).map_err(|_| Error::HistoryStorage)?;
+        tx.execute(
+            "INSERT INTO messages (conversation_id, position, message_id, author, body, status) VALUES (?1, 0, 1, 'user', ?2, 'completed')",
+            params![id, prompt],
+        )
+        .map_err(db_error)?;
+        tx.execute(
+            "INSERT INTO messages (conversation_id, position, message_id, author, body, status) VALUES (?1, 1, 2, 'assistant', ?2, 'completed')",
+            params![id, answer],
+        )
+        .map_err(db_error)?;
+        tx.commit().map_err(db_error)?;
+        Ok(id)
+    }
+}
+
 struct Store {
     disk: Connection,
     volatile: Connection,

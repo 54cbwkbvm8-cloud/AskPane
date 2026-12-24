@@ -81,6 +81,12 @@ pub struct Start {
     #[cfg(windows)]
     #[serde(skip)]
     pub(crate) picture: Option<Vec<u8>>,
+    #[serde(default, rename = "projectId")]
+    pub(crate) project_id: Option<String>,
+    #[serde(default, rename = "pluginContext")]
+    pub(crate) plugin_context: Option<String>,
+    #[serde(skip)]
+    pub(crate) project_instruction: Option<String>,
     #[serde(skip)]
     pub(crate) memory: Option<String>,
 }
@@ -169,6 +175,30 @@ pub enum Code {
     BadVersion,
     AttachmentChanged,
     AttachmentInvalid,
+    UnsafeUrl,
+    RedirectBlocked,
+    HttpError,
+    UnsupportedContent,
+    EmptyContent,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebFetchData {
+    pub title: String,
+    pub url: String,
+    pub text: String,
+    pub truncated: bool,
+    pub byte_len: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct TableInspectData {
+    pub kind: String,
+    pub sheet: String,
+    pub row_count: usize,
+    pub summary_text: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -563,6 +593,102 @@ impl AiService {
         .await
     }
 
+    pub async fn web_fetch(&self, url: String) -> Result<WebFetchData, Error> {
+        if url.trim().is_empty() || url.len() > 1024 {
+            return Err(Error::BadInput);
+        }
+        let reply = self
+            .control_with_budget(
+                json!({ "v": VERSION, "kind": "web_fetch", "id": 1, "url": url }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        match (reply.kind.as_str(), reply.data, reply.code) {
+            ("web_fetched", Some(data), None) => {
+                serde_json::from_value(data).map_err(|_| Error::Protocol)
+            }
+            ("rejected", None, Some(Code::BadInput | Code::UnsafeUrl | Code::RedirectBlocked)) => {
+                Err(Error::BadInput)
+            }
+            ("rejected", None, Some(_)) => Err(Error::Io),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    pub async fn table_inspect(
+        &self,
+        path: Option<String>,
+        csv_text: Option<String>,
+    ) -> Result<TableInspectData, Error> {
+        let mut req = json!({ "v": VERSION, "kind": "table_inspect", "id": 1 });
+        if let Some(p) = path {
+            req["path"] = Value::String(p);
+        } else if let Some(csv) = csv_text {
+            if csv.trim().is_empty() || csv.len() > 128 * 1024 {
+                return Err(Error::BadInput);
+            }
+            req["csvText"] = Value::String(csv);
+        } else {
+            return Err(Error::BadInput);
+        }
+        let reply = self
+            .control_with_budget(req, Duration::from_secs(15))
+            .await?;
+        match (reply.kind.as_str(), reply.data, reply.code) {
+            ("table_inspected", Some(data), None) => {
+                serde_json::from_value(data).map_err(|_| Error::Protocol)
+            }
+            ("rejected", None, Some(Code::BadInput)) => Err(Error::BadInput),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    pub async fn collect_once(
+        &self,
+        text: String,
+        memory: Option<String>,
+        project_instruction: Option<String>,
+    ) -> Result<String, Error> {
+        let next_id = self
+            .0
+            .lock()
+            .map_err(|_| Error::Io)?
+            .latest
+            .saturating_add(1)
+            .max(1);
+        let request = Start {
+            id: next_id,
+            session: 999_999,
+            text,
+            history: Vec::new(),
+            attachment_ids: Vec::new(),
+            #[cfg(windows)]
+            selected: Vec::new(),
+            #[cfg(windows)]
+            image_grant: None,
+            #[cfg(windows)]
+            picture: None,
+            project_id: None,
+            plugin_context: None,
+            project_instruction,
+            memory,
+        };
+        request.validate()?;
+        let mut answer = String::new();
+        let terminal = self
+            .start_with(request, |chunk| {
+                answer.push_str(&chunk.text);
+                Ok(())
+            })
+            .await?;
+        match terminal {
+            Terminal::Completed => Ok(answer),
+            Terminal::Cancelled => Err(Error::Cancelled),
+            Terminal::TimedOut { .. } => Err(Error::Timeout),
+            Terminal::Failed { .. } => Err(Error::AiConfiguration),
+        }
+    }
+
     async fn start_with(
         &self,
         request: Start,
@@ -589,6 +715,17 @@ impl AiService {
             if let Some(memory) = request.memory.as_deref() {
                 if !memory.trim().is_empty() && memory.len() <= crate::memory::MAX_INJECT_BYTES {
                     start["memory"] = Value::String(memory.to_owned());
+                }
+            }
+            if let Some(instr) = request.project_instruction.as_deref() {
+                if !instr.trim().is_empty() && instr.len() <= crate::projects::MAX_INSTRUCTION_BYTES
+                {
+                    start["projectInstruction"] = Value::String(instr.to_owned());
+                }
+            }
+            if let Some(ctx) = request.plugin_context.as_deref() {
+                if !ctx.trim().is_empty() && ctx.len() <= 16 * 1024 {
+                    start["pluginContext"] = Value::String(ctx.to_owned());
                 }
             }
             #[cfg(windows)]
@@ -864,6 +1001,9 @@ mod tests {
             image_grant: None,
             #[cfg(windows)]
             picture: None,
+            project_id: None,
+            plugin_context: None,
+            project_instruction: None,
             memory: None,
         };
         for invalid in [

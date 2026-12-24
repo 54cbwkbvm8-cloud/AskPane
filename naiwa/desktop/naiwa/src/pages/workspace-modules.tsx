@@ -1,157 +1,60 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon, type IconName } from '../components/icons'
 import { Badge, Button, Input, SearchInput, Switch, Textarea } from '../components/ui/controls'
-import { Dialog, SegmentedControl } from '../components/ui/surfaces'
+import { AlertDialog, Dialog, SegmentedControl } from '../components/ui/surfaces'
 import { useI18n } from '../design/i18n'
+import { native, safeMessage } from '../desktop/api'
+import {
+  BUILTIN_CITATION,
+  BUILTIN_CODE_REVIEW,
+  BUILTIN_TABLE_CLEAN,
+  BUILTIN_WEB_READER,
+  builtinPluginSpecs,
+  CODE_REVIEW_CONTEXT,
+  defaultPluginSnapshot,
+  emptyProjectSnapshot,
+  emptyScheduleSnapshot,
+  formatCadence,
+  managePlugins,
+  manageProjects,
+  manageSchedules,
+  MAX_PROJECT_INSTRUCTION_BYTES,
+  type Cadence,
+  type CitationResult,
+  type CitationStyle,
+  type CustomPlugin,
+  type ExecutionKind,
+  type PluginSnapshot,
+  type Project,
+  type ProjectFileEntry,
+  type ProjectSnapshot,
+  type ScheduleInput,
+  type ScheduleSnapshot,
+  type ScheduleTask,
+} from '../state/workspace'
 
 export type WorkspaceModulePage = 'projects' | 'plugins' | 'schedules' | 'extensions'
 
-type ProjectItem = {
+export type ActivePluginContext = {
   id: string
-  nameZh: string
-  nameEn: string
-  summaryZh: string
-  summaryEn: string
-  folder: string
-  status: 'active' | 'archived'
-  instructionZh: string
-  instructionEn: string
-  chats: number
+  name: string
+  context: string
+  draftPrefix?: string
 }
 
-const seedProjects: ProjectItem[] = [
-  {
-    id: 'proj-askpane',
-    nameZh: 'AskPane 桌面体验精修',
-    nameEn: 'AskPane Desktop Polish',
-    summaryZh: '统一暖极简设计令牌、DPI 排版与多模型交互方案。',
-    summaryEn: 'Warm minimalist tokens, high-DPI spacing, and multi-model UX specs.',
-    folder: '~/workspace/askpane',
-    status: 'active',
-    instructionZh: '优先给出可落地的 CSS/TSX 方案，保持零多余横线与 200% DPI 清晰度。',
-    instructionEn: 'Prioritize actionable CSS/TSX changes with crisp 200% DPI layout.',
-    chats: 6,
-  },
-  {
-    id: 'proj-notes',
-    nameZh: '技术文档与架构笔记',
-    nameEn: 'Architecture & Technical Notes',
-    summaryZh: '沉淀 Rust IPC 契约、隐私边界与版本发布说明。',
-    summaryEn: 'Rust IPC contracts, local privacy boundaries, and release checklists.',
-    folder: '~/docs/architecture',
-    status: 'active',
-    instructionZh: '回答采用结论先行与结构化要点，引用具体模块路径。',
-    instructionEn: 'Lead with conclusions and bulleted facts referencing module paths.',
-    chats: 4,
-  },
-  {
-    id: 'proj-archive',
-    nameZh: '季度产品复盘归档',
-    nameEn: 'Quarterly Product Retrospective',
-    summaryZh: '历史版本里程碑对比与用户反馈整理。',
-    summaryEn: 'Milestone comparisons and user feedback archive.',
-    folder: '~/archive/q4-review',
-    status: 'archived',
-    instructionZh: '汇总关键指标与后续行动项，避免冗余铺垫。',
-    instructionEn: 'Summarize key outcomes and next actions concisely.',
-    chats: 9,
-  },
-]
-
-const seedPlugins = [
-  {
-    id: 'plug-web-reader',
-    icon: 'globe' as IconName,
-    enabled: true,
-    builtin: true,
-    nameZh: '网页摘要阅读器',
-    nameEn: 'Web Page Reader',
-    descZh: '按明确授权抓取公开文档并提取结构化要点，不自动访问私有内网。',
-    descEn: 'Fetch explicitly approved public docs and extract structured takeaways.',
-    tagZh: '文档工具',
-    tagEn: 'Docs',
-  },
-  {
-    id: 'plug-code-review',
-    icon: 'edit' as IconName,
-    enabled: true,
-    builtin: true,
-    nameZh: '本地代码审阅助手',
-    nameEn: 'Local Code Reviewer',
-    descZh: '结合选定文件片段检查边界条件、类型安全与可维护性建议。',
-    descEn: 'Inspect selected snippets for edge cases, type safety, and clarity.',
-    tagZh: '开发效率',
-    tagEn: 'Developer',
-  },
-  {
-    id: 'plug-table-clean',
-    icon: 'folder' as IconName,
-    enabled: false,
-    builtin: false,
-    nameZh: '表格清洗与公式生成',
-    nameEn: 'Spreadsheet & Formula Helper',
-    descZh: '辅助生成 Excel / CSV 清洗脚本与常用统计公式说明。',
-    descEn: 'Draft Excel/CSV cleanup scripts and clear formula breakdowns.',
-    tagZh: '数据分析',
-    tagEn: 'Data',
-  },
-  {
-    id: 'plug-bib',
-    icon: 'memory' as IconName,
-    enabled: false,
-    builtin: false,
-    nameZh: '学术引用格式化',
-    nameEn: 'Citation Formatter',
-    descZh: '一键整理 BibTeX、APA 与 GB/T 7714 参考文献条目。',
-    descEn: 'Format BibTeX, APA, and IEEE references consistently.',
-    tagZh: '写作辅助',
-    tagEn: 'Writing',
-  },
-]
-
-type ScheduleItem = {
-  id: string
-  nameZh: string
-  nameEn: string
-  cadenceZh: string
-  cadenceEn: string
-  promptZh: string
-  promptEn: string
-  enabled: boolean
+export type WorkspaceModuleProps = {
+  page: WorkspaceModulePage
+  projectSnapshot?: ProjectSnapshot
+  onProjectSnapshot?: (snap: ProjectSnapshot) => void
+  onEnterProject?: (project: Project, newSession: boolean) => void
+  pluginSnapshot?: PluginSnapshot
+  onPluginSnapshot?: (snap: PluginSnapshot) => void
+  onActivatePluginContext?: (ctx: ActivePluginContext) => void
+  activeProject?: Project | null
+  scheduleSnapshot?: ScheduleSnapshot
+  onScheduleSnapshot?: (snap: ScheduleSnapshot) => void
+  onOpenSession?: (sessionId: number) => void
 }
-
-const seedSchedules: ScheduleItem[] = [
-  {
-    id: 'sched-morning',
-    nameZh: '工作日晨间聚焦清单',
-    nameEn: 'Weekday Morning Focus Brief',
-    cadenceZh: '每周一至周五 · 09:00',
-    cadenceEn: 'Mon–Fri · 09:00',
-    promptZh: '基于当前待办提醒我今天最重要的三项工作并给出时间块建议。',
-    promptEn: 'Highlight top 3 priorities for today with a crisp time-block outline.',
-    enabled: true,
-  },
-  {
-    id: 'sched-weekly',
-    nameZh: '周五进度周报草稿',
-    nameEn: 'Friday Progress Summary',
-    cadenceZh: '每周五 · 17:30',
-    cadenceEn: 'Every Friday · 17:30',
-    promptZh: '整理本周完成项、遗留风险与下周计划模板。',
-    promptEn: 'Draft completed items, open risks, and next week milestones.',
-    enabled: false,
-  },
-  {
-    id: 'sched-review',
-    nameZh: '本机记忆定期巡检提醒',
-    nameEn: 'Monthly Memory Hygiene Check',
-    cadenceZh: '每月 1 日 · 10:00',
-    cadenceEn: '1st of Month · 10:00',
-    promptZh: '提醒检查已存本机记忆条目，清理过期项目背景以保持低 Token 开销。',
-    promptEn: 'Remind to prune stale local memories to keep prompt overhead minimal.',
-    enabled: true,
-  },
-]
 
 const extensionGroups = [
   {
@@ -177,52 +80,150 @@ const extensionGroups = [
   },
 ]
 
-function ProjectsView() {
+function ProjectsView({
+  externalSnapshot,
+  onSnapshot,
+  onEnterProject,
+}: {
+  externalSnapshot?: ProjectSnapshot
+  onSnapshot?: (snap: ProjectSnapshot) => void
+  onEnterProject?: (project: Project, newSession: boolean) => void
+}) {
   const { t, isEn } = useI18n()
-  const [projects, setProjects] = useState<ProjectItem[]>(seedProjects)
+  const [localSnap, setLocalSnap] = useState<ProjectSnapshot>(externalSnapshot ?? emptyProjectSnapshot)
+  const snapshot = externalSnapshot ?? localSnap
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all')
-  const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Project | 'new' | null>(null)
   const [name, setName] = useState('')
-  const [folder, setFolder] = useState('')
-  const [prompt, setPrompt] = useState('')
+  const [summary, setSummary] = useState('')
+  const [directory, setDirectory] = useState<string | null>(null)
+  const [instruction, setInstruction] = useState('')
+  const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (externalSnapshot) return
+    let live = true
+    void manageProjects({ kind: 'read' }).then(reply => {
+      if (live && reply.kind === 'snapshot') setLocalSnap(reply.snapshot)
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [externalSnapshot])
+
+  function applySnap(next: ProjectSnapshot) {
+    setLocalSnap(next)
+    onSnapshot?.(next)
+  }
+
+  function openNew() {
+    setName(''); setSummary(''); setDirectory(null); setInstruction('')
+    setEditing('new')
+    setNotice('')
+  }
+
+  function openEdit(project: Project) {
+    setName(project.name)
+    setSummary(project.summary)
+    setDirectory(project.directory)
+    setInstruction(project.instruction)
+    setEditing(project)
+    setNotice('')
+  }
+
+  async function pickFolder() {
+    setWorking(true)
+    setNotice('')
+    try {
+      const reply = await manageProjects({ kind: 'pick_directory' })
+      if (reply.kind === 'picked' && reply.directory) {
+        setDirectory(reply.directory)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function saveProject() {
+    const cleanName = name.trim()
+    if (!cleanName) return
+    if (new TextEncoder().encode(instruction.trim()).length > MAX_PROJECT_INSTRUCTION_BYTES) {
+      setNotice(isEn ? 'Project instructions exceed 1,500 UTF-8 bytes.' : '项目专属指令超过 1,500 UTF-8 字节上限。')
+      return
+    }
+    setWorking(true)
+    setNotice('')
+    try {
+      const reply = editing === 'new'
+        ? await manageProjects({ kind: 'create', name: cleanName, summary, directory, instruction })
+        : await manageProjects({ kind: 'update', id: editing!.id, name: cleanName, summary, directory, instruction })
+      if (reply.kind === 'snapshot') {
+        applySnap(reply.snapshot)
+        setEditing(null)
+        setNotice(t('projects.createdNotice'))
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function toggleStatus(project: Project) {
+    setWorking(true)
+    setNotice('')
+    try {
+      const nextStatus = project.status === 'active' ? 'archived' : 'active'
+      const reply = await manageProjects({ kind: 'set_status', id: project.id, status: nextStatus })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function deleteProject(id: string) {
+    setWorking(true)
+    setNotice('')
+    try {
+      const reply = await manageProjects({ kind: 'delete', id })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const chatCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const pid of Object.values(snapshot.session_projects)) {
+      counts[pid] = (counts[pid] ?? 0) + 1
+    }
+    return counts
+  }, [snapshot.session_projects])
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return projects.filter(item => {
+    return snapshot.projects.filter(item => {
       if (filter !== 'all' && item.status !== filter) return false
       if (!q) return true
-      return (isEn ? `${item.nameEn} ${item.summaryEn}` : `${item.nameZh} ${item.summaryZh}`).toLowerCase().includes(q)
+      return `${item.name} ${item.summary} ${item.directory ?? ''} ${item.instruction}`.toLowerCase().includes(q)
     })
-  }, [projects, query, filter, isEn])
+  }, [snapshot.projects, query, filter])
 
-  function createPreview() {
-    const clean = name.trim()
-    if (!clean) return
-    setProjects(prev => [{
-      id: `proj-${Date.now()}`,
-      nameZh: clean,
-      nameEn: clean,
-      summaryZh: prompt.trim() || '自定义预览项目工作区。',
-      summaryEn: prompt.trim() || 'Custom preview project workspace.',
-      folder: folder.trim() || '~/workspace/new-project',
-      status: 'active',
-      instructionZh: prompt.trim() || '沿用默认聊天模式指令。',
-      instructionEn: prompt.trim() || 'Inherits default Chat mode instructions.',
-      chats: 0,
-    }, ...prev])
-    setName(''); setFolder(''); setPrompt(''); setCreating(false)
-    setNotice(t('projects.createdNotice'))
-  }
+  const instructionBytes = new TextEncoder().encode(instruction.trim()).length
 
   return <div className="module-page">
     <header className="module-header">
       <div>
-        <div className="module-title-row"><h1>{t('projects.title')}</h1><Badge>{t('common.previewTag')}</Badge></div>
+        <div className="module-title-row"><h1>{t('projects.title')}</h1><Badge>{`${snapshot.projects.length}`}</Badge></div>
         <p className="muted">{t('projects.subtitle')}</p>
       </div>
-      <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" />{t('projects.new')}</Button>
+      <Button variant="primary" onClick={openNew} disabled={working}><Icon name="plus" />{t('projects.new')}</Button>
     </header>
     <div className="module-controls">
       <SearchInput aria-label={t('projects.search')} placeholder={t('projects.search')} value={query} onChange={event => setQuery(event.target.value)} />
@@ -234,147 +235,702 @@ function ProjectsView() {
         ]} />
     </div>
     {notice && <p className="setting-notice" role="status">{notice}</p>}
-    <div className="module-grid">
+    {visible.length === 0 ? <div className="module-empty">{t('projects.empty')}</div> : <div className="module-grid">
       {visible.map(item => <article key={item.id} className="module-card">
         <div className="module-card-head">
           <span className="module-card-icon"><Icon name="projects" /></span>
           <div className="module-card-titles">
-            <strong>{isEn ? item.nameEn : item.nameZh}</strong>
-            <small className="muted">{item.folder}</small>
+            <strong>{item.name}</strong>
+            <small className="muted" title={item.directory ?? ''}>{item.directory ?? t('projects.dirUnbound')}</small>
           </div>
           <Badge>{item.status === 'active' ? t('projects.active') : t('projects.archived')}</Badge>
         </div>
-        <p className="module-card-desc">{isEn ? item.summaryEn : item.summaryZh}</p>
-        <p className="module-card-meta">{isEn ? item.instructionEn : item.instructionZh}</p>
+        {item.summary && <p className="module-card-desc">{item.summary}</p>}
+        {item.instruction && <p className="module-card-meta">{item.instruction}</p>}
+        <div className="module-card-foot">
+          <small className="muted">{t('projects.chatCount', { count: chatCounts[item.id] ?? 0 })}</small>
+          <div className="module-card-actions">
+            {onEnterProject && item.status === 'active' && <Button variant="primary" disabled={working} onClick={() => onEnterProject(item, true)}>{t('projects.enterChat')}</Button>}
+            <Button variant="ghost" disabled={working} onClick={() => openEdit(item)}>{t('common.edit')}</Button>
+            <Button variant="ghost" disabled={working} onClick={() => void toggleStatus(item)}>{item.status === 'active' ? t('projects.archive') : t('projects.restore')}</Button>
+            <AlertDialog title={isEn ? 'Delete Project?' : '删除项目？'} description={isEn ? 'Removes this project and unlinks associated chats (chat messages stay intact).' : '将删除该项目配置并解除会话关联，不会删除已有聊天消息或本地目录文件。'}
+              confirm={t('common.delete')} trigger={<Button variant="ghost" disabled={working}>{t('common.delete')}</Button>}
+              onConfirm={() => void deleteProject(item.id)} />
+          </div>
+        </div>
       </article>)}
-    </div>
-    {creating && <Dialog open title={t('projects.modalTitle')} description={t('projects.modalDesc')}
-      onOpenChange={open => { if (!open) setCreating(false) }}
-      actions={<><Button onClick={() => setCreating(false)}>{t('common.cancel')}</Button>
-        <Button variant="primary" disabled={!name.trim()} onClick={createPreview}>{t('common.confirm')}</Button></>}>
+    </div>}
+    {editing && <Dialog open title={editing === 'new' ? t('projects.modalTitle') : t('projects.editTitle')} description={t('projects.modalDesc')}
+      onOpenChange={open => { if (!open) setEditing(null) }}
+      actions={<><Button onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !name.trim() || instructionBytes > MAX_PROJECT_INSTRUCTION_BYTES} onClick={() => void saveProject()}>{t('common.save')}</Button></>}>
       <div className="memory-editor-form">
         <label className="memory-field"><span>{t('projects.nameLabel')}</span>
-          <Input value={name} maxLength={64} placeholder={t('projects.namePlaceholder')} onChange={event => setName(event.target.value)} />
+          <Input value={name} maxLength={80} placeholder={t('projects.namePlaceholder')} onChange={event => setName(event.target.value)} />
         </label>
-        <label className="memory-field"><span>{t('projects.dirLabel')}</span>
-          <Input value={folder} maxLength={120} placeholder={t('projects.dirPlaceholder')} onChange={event => setFolder(event.target.value)} />
+        <label className="memory-field"><span>{t('projects.summaryLabel')}</span>
+          <Input value={summary} maxLength={240} placeholder={t('projects.summaryPlaceholder')} onChange={event => setSummary(event.target.value)} />
         </label>
-        <label className="memory-field"><span>{t('projects.promptLabel')}</span>
-          <Textarea rows={3} maxLength={500} placeholder={t('projects.promptPlaceholder')} value={prompt} onChange={event => setPrompt(event.target.value)} />
+        <div className="memory-field">
+          <span>{t('projects.dirLabel')}</span>
+          <div className="module-row-inline">
+            <Button type="button" disabled={working || !native} onClick={() => void pickFolder()}><Icon name="folder" />{t('projects.dirPick')}</Button>
+            {directory && <Button type="button" variant="ghost" disabled={working} onClick={() => setDirectory(null)}>{t('projects.dirClear')}</Button>}
+          </div>
+          <small className="muted">{directory ?? t('projects.dirUnbound')}</small>
+        </div>
+        <label className="memory-field">
+          <span>{`${t('projects.promptLabel')} (${instructionBytes} / ${MAX_PROJECT_INSTRUCTION_BYTES} B)`}</span>
+          <Textarea rows={4} maxLength={1500} placeholder={t('projects.promptPlaceholder')} value={instruction} onChange={event => setInstruction(event.target.value)} />
         </label>
       </div>
     </Dialog>}
   </div>
 }
 
-function PluginsView() {
+export function PluginToolDialog({
+  toolId,
+  customPlugin,
+  activeProject,
+  onClose,
+  onSendToChat,
+}: {
+  toolId: string | null
+  customPlugin?: CustomPlugin | null
+  activeProject?: Project | null
+  onClose: () => void
+  onSendToChat?: (ctx: ActivePluginContext) => void
+}) {
   const { t, isEn } = useI18n()
-  const [tab, setTab] = useState<'enabled' | 'explore'>('enabled')
-  const [query, setQuery] = useState('')
-  const [items, setItems] = useState(seedPlugins)
+  const [url, setUrl] = useState('')
+  const [webResult, setWebResult] = useState<{ title: string; url: string; text: string; truncated: boolean; byte_len: number } | null>(null)
+  const [csvText, setCsvText] = useState('')
+  const [projectFiles, setProjectFiles] = useState<ProjectFileEntry[]>([])
+  const [selectedFile, setSelectedFile] = useState('')
+  const [tableResult, setTableResult] = useState<{ sheet: string; row_count: number; summary_text: string; truncated: boolean } | null>(null)
+  const [citationInput, setCitationInput] = useState('')
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>('bibtex')
+  const [citationResult, setCitationResult] = useState<CitationResult | null>(null)
+  const [working, setWorking] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return items.filter(item => {
-      if (tab === 'enabled' && !item.enabled) return false
-      if (!q) return true
-      return (isEn ? `${item.nameEn} ${item.descEn}` : `${item.nameZh} ${item.descZh}`).toLowerCase().includes(q)
-    })
-  }, [items, tab, query, isEn])
+  useEffect(() => {
+    if (toolId !== BUILTIN_TABLE_CLEAN || !activeProject?.directory || !native) return
+    let live = true
+    void manageProjects({ kind: 'list_files', id: activeProject.id }).then(reply => {
+      if (live && reply.kind === 'files') {
+        setProjectFiles(reply.files.filter(f => /\.(csv|tsv|xlsx)$/i.test(f.relative_path)))
+      }
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [toolId, activeProject?.id, activeProject?.directory])
+
+  if (!toolId) return null
+
+  if (toolId === BUILTIN_WEB_READER) {
+    async function fetchPage() {
+      if (!url.trim()) return
+      setWorking(true); setErrorMsg('')
+      try {
+        const reply = await managePlugins({ kind: 'run_web_reader', url: url.trim() })
+        if (reply.kind === 'web_page') setWebResult(reply)
+      } catch (error) {
+        setErrorMsg(safeMessage(error))
+      } finally {
+        setWorking(false)
+      }
+    }
+    return <Dialog open title={t('plugins.webReaderTitle')} description={t('plugins.webReaderDesc')} onOpenChange={open => { if (!open) onClose() }}
+      actions={<><Button onClick={onClose}>{t('common.close')}</Button>
+        {webResult && onSendToChat && <Button variant="primary" onClick={() => {
+          onSendToChat({
+            id: BUILTIN_WEB_READER,
+            name: `${t('plugins.webReaderTitle')}: ${webResult.title}`,
+            context: `网页来源: ${webResult.url}\n标题: ${webResult.title}\n正文摘录${webResult.truncated ? '（已按安全上限截断）' : ''}:\n${webResult.text}`,
+            draftPrefix: isEn ? 'Summarize the key points of this page: ' : '请总结这篇网页的核心要点：',
+          })
+          onClose()
+        }}>{t('plugins.sendToChat')}</Button>}</>}>
+      <div className="memory-editor-form">
+        <div className="module-row-inline">
+          <Input aria-label="HTTPS URL" placeholder="https://docs.python.org/3/" value={url} onChange={event => setUrl(event.target.value)} disabled={working} />
+          <Button variant="primary" disabled={working || !url.trim()} onClick={() => void fetchPage()}>{t('plugins.webReaderFetch')}</Button>
+        </div>
+        {errorMsg && <p className="setting-notice" role="status">{errorMsg}</p>}
+        {webResult && <div className="plugin-preview-box">
+          <strong>{webResult.title}</strong> ({webResult.byte_len} B{webResult.truncated ? (isEn ? ', truncated' : '，已截断') : ''})
+          {'\n\n'}{webResult.text}
+        </div>}
+      </div>
+    </Dialog>
+  }
+
+  if (toolId === BUILTIN_TABLE_CLEAN) {
+    async function inspectTable() {
+      setWorking(true); setErrorMsg('')
+      try {
+        const reply = selectedFile && activeProject
+          ? await managePlugins({ kind: 'run_table_inspect', project_id: activeProject.id, relative_path: selectedFile })
+          : await managePlugins({ kind: 'run_table_inspect', csv_text: csvText })
+        if (reply.kind === 'table_summary') setTableResult(reply)
+      } catch (error) {
+        setErrorMsg(safeMessage(error))
+      } finally {
+        setWorking(false)
+      }
+    }
+    return <Dialog open title={t('plugins.tableTitle')} description={t('plugins.tableDesc')} onOpenChange={open => { if (!open) onClose() }}
+      actions={<><Button onClick={onClose}>{t('common.close')}</Button>
+        {tableResult && onSendToChat && <Button variant="primary" onClick={() => {
+          onSendToChat({
+            id: BUILTIN_TABLE_CLEAN,
+            name: `${t('plugins.tableTitle')} (${tableResult.sheet})`,
+            context: `表格结构摘要与采样：\n${tableResult.summary_text}\n请根据表头与数据类型协助生成准确的 Excel / CSV 清洗步骤、公式与校验说明。`,
+            draftPrefix: isEn ? 'Suggest cleanup steps and Excel formulas for this table: ' : '请针对这张表给出数据清洗步骤和常用统计公式：',
+          })
+          onClose()
+        }}>{t('plugins.sendToChat')}</Button>}</>}>
+      <div className="memory-editor-form">
+        {projectFiles.length > 0 && <label className="memory-field">
+          <span>{isEn ? 'Or choose from active project' : '或选择当前项目中的表格文件'}</span>
+          <select className="ui-field" value={selectedFile} onChange={event => setSelectedFile(event.target.value)}>
+            <option value="">{isEn ? 'Paste CSV / TSV below' : '使用下方粘贴的 CSV / TSV'}</option>
+            {projectFiles.map(f => <option key={f.relative_path} value={f.relative_path}>{f.relative_path}</option>)}
+          </select>
+        </label>}
+        {!selectedFile && <Textarea rows={5} placeholder={'Item,Amount,Date\nApple,12.5,2026-01-01\nBanana,,2026-01-02'} value={csvText} onChange={event => setCsvText(event.target.value)} />}
+        <div className="module-row-inline">
+          <Button variant="primary" disabled={working || (!selectedFile && !csvText.trim())} onClick={() => void inspectTable()}>{t('plugins.tableAnalyze')}</Button>
+        </div>
+        {errorMsg && <p className="setting-notice" role="status">{errorMsg}</p>}
+        {tableResult && <div className="plugin-preview-box">{tableResult.summary_text}</div>}
+      </div>
+    </Dialog>
+  }
+
+  if (toolId === BUILTIN_CITATION) {
+    async function runCitation() {
+      if (!citationInput.trim()) return
+      setWorking(true); setErrorMsg('')
+      try {
+        const reply = await managePlugins({ kind: 'run_citation_format', raw_text: citationInput, style: citationStyle })
+        if (reply.kind === 'citation') setCitationResult(reply.result)
+      } catch (error) {
+        setErrorMsg(safeMessage(error))
+      } finally {
+        setWorking(false)
+      }
+    }
+    return <Dialog open title={t('plugins.citationTitle')} description={t('plugins.citationDesc')} onOpenChange={open => { if (!open) onClose() }}
+      actions={<><Button onClick={onClose}>{t('common.close')}</Button>
+        {citationResult && <Button onClick={() => void navigator.clipboard?.writeText(citationResult.formatted)}>{t('chat.copy')}</Button>}
+        {citationResult && onSendToChat && <Button variant="primary" onClick={() => {
+          onSendToChat({
+            id: BUILTIN_CITATION,
+            name: `${t('plugins.citationTitle')} (${citationResult.style.toUpperCase()})`,
+            context: `待核对的引用条目（请勿编造任何缺失字段）：\n${citationResult.formatted}${citationResult.missing_fields.length ? `\n缺失字段: ${citationResult.missing_fields.join(', ')}` : ''}`,
+          })
+          onClose()
+        }}>{t('plugins.sendToChat')}</Button>}</>}>
+      <div className="memory-editor-form">
+        <SegmentedControl label={t('plugins.citationTitle')} value={citationStyle} onValueChange={v => setCitationStyle(v as CitationStyle)}
+          options={[{ value: 'bibtex', label: 'BibTeX' }, { value: 'apa', label: 'APA' }, { value: 'gbt7714', label: 'GB/T 7714' }]} />
+        <Textarea rows={4} placeholder={'Author: Zhang San\nYear: 2026\nTitle: Desktop AI Safety\nJournal: Systems Review\nDOI: 10.1000/askpane'}
+          value={citationInput} onChange={event => setCitationInput(event.target.value)} />
+        <div className="module-row-inline">
+          <Button variant="primary" disabled={working || !citationInput.trim()} onClick={() => void runCitation()}>{t('plugins.citationRun')}</Button>
+        </div>
+        {errorMsg && <p className="setting-notice" role="status">{errorMsg}</p>}
+        {citationResult && <div className="plugin-preview-box">
+          {citationResult.formatted}
+          {citationResult.missing_fields.length > 0 && `\n\n⚠ ${isEn ? 'Missing fields (not fabricated)' : '缺失字段（未自动编造）'}: ${citationResult.missing_fields.join(', ')}`}
+        </div>}
+      </div>
+    </Dialog>
+  }
+
+  if (customPlugin && onSendToChat) {
+    return <Dialog open title={customPlugin.name} description={customPlugin.description} onOpenChange={open => { if (!open) onClose() }}
+      actions={<><Button onClick={onClose}>{t('common.cancel')}</Button>
+        <Button variant="primary" onClick={() => {
+          onSendToChat({
+            id: customPlugin.id,
+            name: customPlugin.name,
+            context: customPlugin.system_instruction,
+            draftPrefix: customPlugin.prompt_template || undefined,
+          })
+          onClose()
+        }}>{t('plugins.sendToChat')}</Button></>}>
+      <div className="plugin-preview-box">{customPlugin.system_instruction}</div>
+    </Dialog>
+  }
+
+  return null
+}
+
+function PluginsView({
+  externalSnapshot,
+  onSnapshot,
+  onActivatePluginContext,
+  activeProject,
+}: {
+  externalSnapshot?: PluginSnapshot
+  onSnapshot?: (snap: PluginSnapshot) => void
+  onActivatePluginContext?: (ctx: ActivePluginContext) => void
+  activeProject?: Project | null
+}) {
+  const { t, isEn } = useI18n()
+  const [localSnap, setLocalSnap] = useState<PluginSnapshot>(externalSnapshot ?? defaultPluginSnapshot)
+  const snapshot = externalSnapshot ?? localSnap
+  const [tab, setTab] = useState<'enabled' | 'explore'>('explore')
+  const [query, setQuery] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importJson, setImportJson] = useState('')
+  const [activeTool, setActiveTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
+  const [working, setWorking] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (externalSnapshot) return
+    let live = true
+    void managePlugins({ kind: 'read' }).then(reply => {
+      if (live && reply.kind === 'snapshot') setLocalSnap(reply.snapshot)
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [externalSnapshot])
+
+  function applySnap(next: PluginSnapshot) {
+    setLocalSnap(next)
+    onSnapshot?.(next)
+  }
+
+  async function togglePlugin(id: string, enabled: boolean) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await managePlugins({ kind: 'set_enabled', id, enabled })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function importFromText() {
+    if (!importJson.trim()) return
+    setWorking(true); setNotice('')
+    try {
+      const reply = await managePlugins({ kind: 'import_declarative', json_text: importJson })
+      if (reply.kind === 'snapshot') {
+        applySnap(reply.snapshot)
+        setImportJson('')
+        setImporting(false)
+        setNotice(isEn ? 'Declarative plugin imported.' : '已导入声明式插件。')
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function importFromFile() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await managePlugins({ kind: 'import_from_file' })
+      if (reply.kind === 'snapshot') {
+        applySnap(reply.snapshot)
+        setImporting(false)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function removeCustom(id: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await managePlugins({ kind: 'remove_custom', id })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  function launchBuiltin(id: string) {
+    if (id === BUILTIN_CODE_REVIEW) {
+      onActivatePluginContext?.({
+        id: BUILTIN_CODE_REVIEW,
+        name: isEn ? 'Local Code Reviewer' : '本地代码审阅助手',
+        context: CODE_REVIEW_CONTEXT,
+        draftPrefix: isEn ? 'Review this code for correctness, edge cases, and security:\n' : '请按正确性、边界条件、安全性和可维护性审阅以下代码：\n',
+      })
+      return
+    }
+    setActiveTool({ id })
+  }
+
+  const q = query.trim().toLowerCase()
+  const visibleBuiltins = builtinPluginSpecs.filter(item => {
+    const enabled = Boolean(snapshot.builtin_enabled[item.id])
+    if (tab === 'enabled' && !enabled) return false
+    if (!q) return true
+    return (isEn ? `${item.nameEn} ${item.descEn}` : `${item.nameZh} ${item.descZh}`).toLowerCase().includes(q)
+  })
+  const visibleCustom = snapshot.custom.filter(item => {
+    if (tab === 'enabled' && !item.enabled) return false
+    if (!q) return true
+    return `${item.name} ${item.description} ${item.category}`.toLowerCase().includes(q)
+  })
 
   return <div className="module-page">
     <header className="module-header">
       <div>
-        <div className="module-title-row"><h1>{t('plugins.title')}</h1><Badge>{t('common.previewTag')}</Badge></div>
+        <div className="module-title-row"><h1>{t('plugins.title')}</h1><Badge>{`${visibleBuiltins.length + visibleCustom.length}`}</Badge></div>
         <p className="muted">{t('plugins.subtitle')}</p>
       </div>
+      <Button variant="primary" disabled={working} onClick={() => setImporting(true)}><Icon name="plus" />{t('plugins.importBtn')}</Button>
     </header>
     <div className="module-controls">
       <SearchInput aria-label={t('plugins.search')} placeholder={t('plugins.search')} value={query} onChange={event => setQuery(event.target.value)} />
       <SegmentedControl label={t('plugins.title')} value={tab} onValueChange={v => setTab(v as 'enabled' | 'explore')}
         options={[{ value: 'enabled', label: t('plugins.tabEnabled') }, { value: 'explore', label: t('plugins.tabExplore') }]} />
     </div>
+    {notice && <p className="setting-notice" role="status">{notice}</p>}
     <div className="module-grid">
-      {visible.map(item => <article key={item.id} className="module-card">
-        <div className="module-card-head">
-          <span className="module-card-icon"><Icon name={item.icon} /></span>
-          <div className="module-card-titles">
-            <strong>{isEn ? item.nameEn : item.nameZh}</strong>
-            <small className="muted">{isEn ? item.tagEn : item.tagZh}</small>
+      {visibleBuiltins.map(item => {
+        const enabled = Boolean(snapshot.builtin_enabled[item.id])
+        return <article key={item.id} className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name={item.icon} /></span>
+            <div className="module-card-titles">
+              <strong>{isEn ? item.nameEn : item.nameZh}</strong>
+              <small className="muted">{isEn ? item.tagEn : item.tagZh}</small>
+            </div>
+            <Switch aria-label={isEn ? item.nameEn : item.nameZh} checked={enabled} disabled={working}
+              onCheckedChange={checked => void togglePlugin(item.id, checked)} />
           </div>
-          <Switch aria-label={isEn ? item.nameEn : item.nameZh} checked={item.enabled}
-            onCheckedChange={checked => setItems(prev => prev.map(row => row.id === item.id ? { ...row, enabled: checked } : row))} />
+          <p className="module-card-desc">{isEn ? item.descEn : item.descZh}</p>
+          <div className="module-card-foot">
+            <Badge>{t('plugins.statusBuiltin')}</Badge>
+            {enabled && <Button variant="soft" onClick={() => launchBuiltin(item.id)}>{t('plugins.openTool')}</Button>}
+          </div>
+        </article>
+      })}
+      {visibleCustom.map(item => <article key={item.id} className="module-card">
+        <div className="module-card-head">
+          <span className="module-card-icon"><Icon name="plugins" /></span>
+          <div className="module-card-titles">
+            <strong>{item.name}</strong>
+            <small className="muted">{item.category}</small>
+          </div>
+          <Switch aria-label={item.name} checked={item.enabled} disabled={working}
+            onCheckedChange={checked => void togglePlugin(item.id, checked)} />
         </div>
-        <p className="module-card-desc">{isEn ? item.descEn : item.descZh}</p>
+        <p className="module-card-desc">{item.description}</p>
         <div className="module-card-foot">
-          <Badge>{item.builtin ? t('plugins.statusBuiltin') : t('plugins.statusPreview')}</Badge>
+          <Badge>{t('plugins.statusCustom')}</Badge>
+          <div className="module-card-actions">
+            {item.enabled && <Button variant="soft" onClick={() => setActiveTool({ id: item.id, custom: item })}>{t('plugins.openTool')}</Button>}
+            <Button variant="ghost" disabled={working} onClick={() => void removeCustom(item.id)}>{t('common.delete')}</Button>
+          </div>
         </div>
       </article>)}
     </div>
+    {importing && <Dialog open title={t('plugins.importTitle')} description={t('plugins.importDesc')} onOpenChange={open => { if (!open) setImporting(false) }}
+      actions={<><Button onClick={() => setImporting(false)}>{t('common.cancel')}</Button>
+        {native && <Button disabled={working} onClick={() => void importFromFile()}>{t('plugins.importFile')}</Button>}
+        <Button variant="primary" disabled={working || !importJson.trim()} onClick={() => void importFromText()}>{t('common.confirm')}</Button></>}>
+      <Textarea rows={7} placeholder={'{\n  "name": "PR 审阅模板",\n  "description": "按安全与回归清单检查补丁",\n  "category": "开发",\n  "system_instruction": "按安全性、边界与测试覆盖三栏输出。",\n  "prompt_template": "请审阅以下改动："\n}'}
+        value={importJson} onChange={event => setImportJson(event.target.value)} />
+    </Dialog>}
+    <PluginToolDialog key={activeTool?.id ?? 'closed'} toolId={activeTool?.id ?? null} customPlugin={activeTool?.custom ?? null} activeProject={activeProject}
+      onClose={() => setActiveTool(null)} onSendToChat={onActivatePluginContext} />
   </div>
 }
 
-function SchedulesView() {
+function SchedulesView({
+  externalSnapshot,
+  onSnapshot,
+  projects,
+  onOpenSession,
+}: {
+  externalSnapshot?: ScheduleSnapshot
+  onSnapshot?: (snap: ScheduleSnapshot) => void
+  projects: Project[]
+  onOpenSession?: (sessionId: number) => void
+}) {
   const { t, isEn } = useI18n()
-  const [tasks, setTasks] = useState<ScheduleItem[]>(seedSchedules)
-  const [creating, setCreating] = useState(false)
+  const [localSnap, setLocalSnap] = useState<ScheduleSnapshot>(externalSnapshot ?? emptyScheduleSnapshot)
+  const snapshot = externalSnapshot ?? localSnap
+  const [editing, setEditing] = useState<ScheduleTask | 'new' | null>(null)
   const [name, setName] = useState('')
-  const [cadence, setCadence] = useState('每周一至周五 · 09:30')
+  const [cadenceKind, setCadenceKind] = useState<Cadence['kind']>('weekdays')
+  const [hour, setHour] = useState('9')
+  const [minute, setMinute] = useState('0')
+  const [weekday, setWeekday] = useState('1')
+  const [monthDay, setMonthDay] = useState('1')
+  const [intervalMin, setIntervalMin] = useState('60')
+  const [execType, setExecType] = useState<'local_reminder' | 'ai_run'>('local_reminder')
+  const [allowPaid, setAllowPaid] = useState(false)
+  const [projectId, setProjectId] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
 
-  function addTask() {
-    const clean = name.trim()
-    if (!clean) return
-    setTasks(prev => [{
-      id: `sched-${Date.now()}`,
-      nameZh: clean, nameEn: clean,
-      cadenceZh: cadence.trim() || '每日 · 09:00',
-      cadenceEn: cadence.trim() || 'Daily · 09:00',
-      promptZh: prompt.trim() || '按预设提示词执行定时整理。',
-      promptEn: prompt.trim() || 'Run scheduled summary prompt.',
+  useEffect(() => {
+    if (externalSnapshot) return
+    let live = true
+    void manageSchedules({ kind: 'read' }).then(reply => {
+      if (live && reply.kind === 'snapshot') setLocalSnap(reply.snapshot)
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [externalSnapshot])
+
+  function applySnap(next: ScheduleSnapshot) {
+    setLocalSnap(next)
+    onSnapshot?.(next)
+  }
+
+  function openNew() {
+    setName(''); setCadenceKind('weekdays'); setHour('9'); setMinute('0'); setWeekday('1'); setMonthDay('1'); setIntervalMin('60')
+    setExecType('local_reminder'); setAllowPaid(false); setProjectId(''); setPrompt('')
+    setEditing('new'); setNotice('')
+  }
+
+  function openEdit(task: ScheduleTask) {
+    setName(task.name)
+    setCadenceKind(task.cadence.kind)
+    if (task.cadence.kind === 'interval') {
+      setIntervalMin(String(task.cadence.minutes))
+    } else {
+      setHour(String(task.cadence.hour))
+      setMinute(String(task.cadence.minute))
+      if (task.cadence.kind === 'weekly') setWeekday(String(task.cadence.weekday))
+      if (task.cadence.kind === 'monthly') setMonthDay(String(task.cadence.day))
+    }
+    if (task.execution.kind === 'ai_run') {
+      setExecType('ai_run')
+      setAllowPaid(task.execution.allow_paid_api)
+      setProjectId(task.execution.project_id ?? '')
+    } else {
+      setExecType('local_reminder')
+      setAllowPaid(false)
+      setProjectId('')
+    }
+    setPrompt(task.prompt)
+    setEditing(task)
+    setNotice('')
+  }
+
+  function buildCadence(): Cadence {
+    const h = Math.min(23, Math.max(0, Number(hour) || 0))
+    const m = Math.min(59, Math.max(0, Number(minute) || 0))
+    switch (cadenceKind) {
+      case 'daily': return { kind: 'daily', hour: h, minute: m }
+      case 'weekdays': return { kind: 'weekdays', hour: h, minute: m }
+      case 'weekly': return { kind: 'weekly', weekday: Math.min(7, Math.max(1, Number(weekday) || 1)), hour: h, minute: m }
+      case 'monthly': return { kind: 'monthly', day: Math.min(28, Math.max(1, Number(monthDay) || 1)), hour: h, minute: m }
+      case 'interval': return { kind: 'interval', minutes: Math.min(1440, Math.max(5, Number(intervalMin) || 60)) }
+    }
+  }
+
+  async function saveTask() {
+    if (!name.trim() || !prompt.trim()) return
+    if (execType === 'ai_run' && !allowPaid) {
+      setNotice(isEn ? 'Please confirm the API cost consent checkbox to enable AI scheduled runs.' : '启用 AI 定时执行前，请先勾选允许按计划调用 AI 服务并可能产生费用。')
+      return
+    }
+    const execution: ExecutionKind = execType === 'ai_run'
+      ? { kind: 'ai_run', allow_paid_api: allowPaid, project_id: projectId || null }
+      : { kind: 'local_reminder' }
+    const input: ScheduleInput = {
+      name: name.trim(),
+      cadence: buildCadence(),
+      execution,
+      prompt: prompt.trim(),
       enabled: true,
-    }, ...prev])
-    setName(''); setPrompt(''); setCreating(false)
-    setNotice(t('schedules.createdNotice'))
+    }
+    setWorking(true); setNotice('')
+    try {
+      const reply = editing === 'new'
+        ? await manageSchedules({ kind: 'create', input })
+        : await manageSchedules({ kind: 'update', id: editing!.id, input })
+      if (reply.kind === 'snapshot') {
+        applySnap(reply.snapshot)
+        setEditing(null)
+        setNotice(t('schedules.createdNotice'))
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function runNow(task: ScheduleTask) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSchedules({ kind: 'run_now', id: task.id })
+      if (reply.kind === 'run_result') {
+        applySnap(reply.snapshot)
+        setNotice(isEn
+          ? `Run finished (${reply.record.status}, ${reply.record.duration_ms}ms): ${reply.record.summary}`
+          : `试运行完成（${reply.record.status === 'succeeded' ? '成功' : reply.record.status} · ${reply.record.duration_ms}ms）：${reply.record.summary}`)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function toggleTask(task: ScheduleTask, enabled: boolean) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSchedules({ kind: 'set_enabled', id: task.id, enabled })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function removeTask(id: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSchedules({ kind: 'delete', id })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function clearHistory() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSchedules({ kind: 'clear_history' })
+      if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
   }
 
   return <div className="module-page">
     <header className="module-header">
       <div>
-        <div className="module-title-row"><h1>{t('schedules.title')}</h1><Badge>{t('common.previewTag')}</Badge></div>
+        <div className="module-title-row"><h1>{t('schedules.title')}</h1><Badge>{`${snapshot.tasks.length}`}</Badge></div>
         <p className="muted">{t('schedules.subtitle')}</p>
       </div>
-      <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" />{t('schedules.new')}</Button>
+      <Button variant="primary" disabled={working} onClick={openNew}><Icon name="plus" />{t('schedules.new')}</Button>
     </header>
     {notice && <p className="setting-notice" role="status">{notice}</p>}
-    <div className="module-stack">
-      {tasks.map(task => <article key={task.id} className="module-card module-schedule-row">
+    {snapshot.tasks.length === 0 ? <div className="module-empty">{t('schedules.empty')}</div> : <div className="module-stack">
+      {snapshot.tasks.map(task => <article key={task.id} className="module-card module-schedule-row">
         <div className="module-card-head">
           <span className="module-card-icon"><Icon name="schedules" /></span>
           <div className="module-card-titles">
-            <strong>{isEn ? task.nameEn : task.nameZh}</strong>
-            <small className="muted">{isEn ? task.cadenceEn : task.cadenceZh}</small>
+            <strong>{task.name}</strong>
+            <small className="muted">{formatCadence(task.cadence, isEn)}</small>
           </div>
-          <Switch aria-label={isEn ? task.nameEn : task.nameZh} checked={task.enabled}
-            onCheckedChange={enabled => setTasks(prev => prev.map(row => row.id === task.id ? { ...row, enabled } : row))} />
+          <Badge>{task.execution.kind === 'local_reminder' ? (isEn ? 'Local · Free' : '本地提醒 · 0费用') : (isEn ? 'AI Run' : 'AI 定时执行')}</Badge>
+          <Switch aria-label={task.name} checked={task.enabled} disabled={working}
+            onCheckedChange={enabled => void toggleTask(task, enabled)} />
         </div>
-        <p className="module-card-desc">{isEn ? task.promptEn : task.promptZh}</p>
+        <p className="module-card-desc">{task.prompt}</p>
+        {task.paused_reason && <p className="setting-notice" role="status">{task.paused_reason}</p>}
+        <div className="module-card-foot">
+          <small className="muted">{task.last_status ? `${isEn ? 'Last' : '上次'}: ${task.last_status}` : (isEn ? 'Never run' : '尚未运行')}</small>
+          <div className="module-card-actions">
+            <Button variant="soft" disabled={working} onClick={() => void runNow(task)}>{t('schedules.runNow')}</Button>
+            <Button variant="ghost" disabled={working} onClick={() => openEdit(task)}>{t('common.edit')}</Button>
+            <Button variant="ghost" disabled={working} onClick={() => void removeTask(task.id)}>{t('common.delete')}</Button>
+          </div>
+        </div>
       </article>)}
-    </div>
-    {creating && <Dialog open title={t('schedules.modalTitle')} description={t('schedules.modalDesc')}
-      onOpenChange={open => { if (!open) setCreating(false) }}
-      actions={<><Button onClick={() => setCreating(false)}>{t('common.cancel')}</Button>
-        <Button variant="primary" disabled={!name.trim()} onClick={addTask}>{t('common.confirm')}</Button></>}>
+    </div>}
+
+    <section className="module-group">
+      <div className="module-row-inline" style={{ justifyContent: 'space-between' }}>
+        <h2>{t('schedules.historyTitle')}</h2>
+        {snapshot.history.length > 0 && <Button variant="ghost" disabled={working} onClick={() => void clearHistory()}>{t('schedules.clearHistory')}</Button>}
+      </div>
+      {snapshot.history.length === 0 ? <div className="module-empty">{t('schedules.historyEmpty')}</div> : <div className="module-stack">
+        {snapshot.history.map(item => <div key={item.id} className="module-history-row">
+          <div>
+            <strong>{item.task_name}</strong>{' '}
+            <small className="muted">{new Date(item.started_at).toLocaleString()} · {item.duration_ms}ms</small>
+          </div>
+          <div className="module-card-actions">
+            <Badge>{item.status}</Badge>
+            {item.session_id !== null && onOpenSession && <Button variant="soft" onClick={() => onOpenSession(item.session_id!)}>{t('schedules.openSession')}</Button>}
+          </div>
+          <p className="module-history-summary">{item.summary}</p>
+        </div>)}
+      </div>}
+    </section>
+
+    {editing && <Dialog open title={editing === 'new' ? t('schedules.modalTitle') : t('schedules.editTitle')} description={t('schedules.modalDesc')}
+      onOpenChange={open => { if (!open) setEditing(null) }}
+      actions={<><Button onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !name.trim() || !prompt.trim() || (execType === 'ai_run' && !allowPaid)} onClick={() => void saveTask()}>{t('common.save')}</Button></>}>
       <div className="memory-editor-form">
         <label className="memory-field"><span>{t('schedules.taskName')}</span>
-          <Input value={name} maxLength={64} placeholder={t('schedules.taskNamePlaceholder')} onChange={event => setName(event.target.value)} />
+          <Input value={name} maxLength={80} placeholder={t('schedules.taskNamePlaceholder')} onChange={event => setName(event.target.value)} />
         </label>
         <label className="memory-field"><span>{t('schedules.cadence')}</span>
-          <Input value={cadence} maxLength={64} onChange={event => setCadence(event.target.value)} />
+          <select className="ui-field" aria-label={t('schedules.cadence')} value={cadenceKind} onChange={event => setCadenceKind(event.target.value as Cadence['kind'])}>
+            <option value="daily">{isEn ? 'Daily' : '每日指定时间'}</option>
+            <option value="weekdays">{isEn ? 'Weekdays (Mon–Fri)' : '工作日（周一至周五）'}</option>
+            <option value="weekly">{isEn ? 'Weekly' : '每周指定星期'}</option>
+            <option value="monthly">{isEn ? 'Monthly' : '每月指定日期'}</option>
+            <option value="interval">{isEn ? 'Fixed interval (minutes)' : '固定分钟间隔'}</option>
+          </select>
         </label>
+        {cadenceKind === 'interval' ? <label className="memory-field">
+          <span>{isEn ? 'Interval minutes (5–1440)' : '间隔分钟数（5 至 1440）'}</span>
+          <Input type="number" min={5} max={1440} value={intervalMin} onChange={event => setIntervalMin(event.target.value)} />
+        </label> : <div className="module-row-inline">
+          {cadenceKind === 'weekly' && <select className="ui-field" aria-label="weekday" value={weekday} onChange={event => setWeekday(event.target.value)}>
+            <option value="1">{isEn ? 'Mon' : '周一'}</option><option value="2">{isEn ? 'Tue' : '周二'}</option>
+            <option value="3">{isEn ? 'Wed' : '周三'}</option><option value="4">{isEn ? 'Thu' : '周四'}</option>
+            <option value="5">{isEn ? 'Fri' : '周五'}</option><option value="6">{isEn ? 'Sat' : '周六'}</option>
+            <option value="7">{isEn ? 'Sun' : '周日'}</option>
+          </select>}
+          {cadenceKind === 'monthly' && <Input aria-label="day" type="number" min={1} max={28} style={{ width: 84 }} value={monthDay} onChange={event => setMonthDay(event.target.value)} />}
+          <Input aria-label="hour" type="number" min={0} max={23} style={{ width: 76 }} value={hour} onChange={event => setHour(event.target.value)} />
+          <span>:</span>
+          <Input aria-label="minute" type="number" min={0} max={59} style={{ width: 76 }} value={minute} onChange={event => setMinute(event.target.value)} />
+        </div>}
+        <label className="memory-field"><span>{t('schedules.execType')}</span>
+          <select className="ui-field" aria-label={t('schedules.execType')} value={execType} onChange={event => setExecType(event.target.value as 'local_reminder' | 'ai_run')}>
+            <option value="local_reminder">{t('schedules.typeReminder')}</option>
+            <option value="ai_run">{t('schedules.typeAi')}</option>
+          </select>
+        </label>
+        {execType === 'ai_run' && <>
+          <label className="module-checkbox">
+            <input type="checkbox" checked={allowPaid} onChange={event => setAllowPaid(event.target.checked)} />
+            <span>{t('schedules.paidConsent')}</span>
+          </label>
+          {projects.length > 0 && <label className="memory-field"><span>{t('schedules.bindProject')}</span>
+            <select className="ui-field" value={projectId} onChange={event => setProjectId(event.target.value)}>
+              <option value="">{t('schedules.noProject')}</option>
+              {projects.filter(p => p.status === 'active').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>}
+        </>}
         <label className="memory-field"><span>{t('schedules.prompt')}</span>
-          <Textarea rows={3} maxLength={500} placeholder={t('schedules.promptPlaceholder')} value={prompt} onChange={event => setPrompt(event.target.value)} />
+          <Textarea rows={3} maxLength={1500} placeholder={t('schedules.promptPlaceholder')} value={prompt} onChange={event => setPrompt(event.target.value)} />
         </label>
       </div>
     </Dialog>}
@@ -411,11 +967,29 @@ function ExtensionsView() {
   </div>
 }
 
-export function WorkspaceModule({ page }: { page: WorkspaceModulePage }) {
+export function WorkspaceModule({
+  page,
+  projectSnapshot,
+  onProjectSnapshot,
+  onEnterProject,
+  pluginSnapshot,
+  onPluginSnapshot,
+  onActivatePluginContext,
+  activeProject,
+  scheduleSnapshot,
+  onScheduleSnapshot,
+  onOpenSession,
+}: WorkspaceModuleProps) {
   switch (page) {
-    case 'projects': return <ProjectsView />
-    case 'plugins': return <PluginsView />
-    case 'schedules': return <SchedulesView />
-    case 'extensions': return <ExtensionsView />
+    case 'projects':
+      return <ProjectsView externalSnapshot={projectSnapshot} onSnapshot={onProjectSnapshot} onEnterProject={onEnterProject} />
+    case 'plugins':
+      return <PluginsView externalSnapshot={pluginSnapshot} onSnapshot={onPluginSnapshot}
+        onActivatePluginContext={onActivatePluginContext} activeProject={activeProject} />
+    case 'schedules':
+      return <SchedulesView externalSnapshot={scheduleSnapshot} onSnapshot={onScheduleSnapshot}
+        projects={projectSnapshot?.projects ?? []} onOpenSession={onOpenSession} />
+    case 'extensions':
+      return <ExtensionsView />
   }
 }

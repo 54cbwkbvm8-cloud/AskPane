@@ -27,6 +27,9 @@ mod ocr;
 mod pet;
 #[cfg(windows)]
 mod pet_payload;
+mod plugins;
+mod projects;
+mod schedules;
 #[cfg(windows)]
 mod screen_win32;
 mod sidecar;
@@ -74,13 +77,19 @@ async fn ai_start(
         return Err(Error::BadInput);
     }
     let query = request.text.clone();
+    let project_id = request.project_id.clone();
     let app_for_memory = app.clone();
-    request.memory = tauri::async_runtime::spawn_blocking(move || {
-        memory::recall_for_query(&app_for_memory, &query)
+    let (memory_block, project_instruction) = tauri::async_runtime::spawn_blocking(move || {
+        let mem = memory::recall_for_query(&app_for_memory, &query);
+        let proj = project_id
+            .as_deref()
+            .and_then(|pid| projects::instruction_for(&app_for_memory, pid));
+        (mem, proj)
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or((None, None));
+    request.memory = memory_block;
+    request.project_instruction = project_instruction;
     service.start(request, output).await
 }
 
@@ -148,6 +157,7 @@ fn exit_application(app: &tauri::AppHandle) {
         return;
     }
     app.state::<AiService>().shutdown();
+    app.state::<schedules::ScheduleStore>().notify_shutdown();
     app.state::<voice::Voice>().shutdown();
     app.state::<capture::Capture>().discard();
     if let Some(selector) = app.get_webview_window("capture") {
@@ -180,6 +190,9 @@ fn main() {
         .manage(AiService::default())
         .manage(history::History::default())
         .manage(memory::MemoryStore::default())
+        .manage(projects::ProjectStore::default())
+        .manage(plugins::PluginStore::default())
+        .manage(schedules::ScheduleStore::default())
         .manage(ui_preferences::UiPreferences::default());
     #[cfg(windows)]
     let builder = builder
@@ -208,6 +221,9 @@ fn main() {
             ai_settings,
             history::chat_history,
             memory::memory_manage,
+            projects::projects_manage,
+            plugins::plugins_manage,
+            schedules::schedules_manage,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             avatar::personal::chat_personalization,
@@ -233,6 +249,9 @@ fn main() {
         ai_settings,
         history::chat_history,
         memory::memory_manage,
+        projects::projects_manage,
+        plugins::plugins_manage,
+        schedules::schedules_manage,
         ui_preferences::appearance_preferences
     ]);
 
@@ -249,6 +268,7 @@ fn main() {
             #[cfg(windows)]
             {
                 window::setup(app)?;
+                schedules::start_scheduler(app.handle().clone());
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let mut last_ping = std::time::Instant::now();

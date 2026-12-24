@@ -27,11 +27,15 @@ from .providers import (
 
 from .deepseek_pricing import estimate_input_cost, load_pricing
 from .m4_attachments import compose_attachment_prompt, parse_selected_attachment, signature
+from .plugin_tools import format_citation, inspect_spreadsheet
+from .web_reader import WebFetchError, fetch_public_webpage
 
 VERSION = 2
 FRAME_LIMIT = 256 * 1024
 TEXT_LIMIT = 2000
 MEMORY_LIMIT = 800
+PROJECT_INSTRUCTION_LIMIT = 1500
+PLUGIN_CONTEXT_LIMIT = 16 * 1024
 HISTORY_LIMIT = 48 * 1024
 ANSWER_LIMIT = 512 * 1024
 MAX_ID = 2**32 - 1
@@ -123,13 +127,17 @@ def _history(value: object) -> bool:
     return total <= HISTORY_LIMIT
 
 
-def _memory(value: object) -> bool:
+def _bounded_prompt_block(value: object, limit: int) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
     encoded = value.encode("utf-8")
-    if len(encoded) > MEMORY_LIMIT:
+    if len(encoded) > limit:
         return False
     return all(ord(ch) >= 32 or ch in "\n\r\t" for ch in value)
+
+
+def _memory(value: object) -> bool:
+    return _bounded_prompt_block(value, MEMORY_LIMIT)
 
 
 def _attached_files(frame: dict) -> bool:
@@ -138,6 +146,14 @@ def _attached_files(frame: dict) -> bool:
         if not _memory(frame["memory"]):
             return False
         fields = fields | {"memory"}
+    if "projectInstruction" in frame:
+        if not _bounded_prompt_block(frame["projectInstruction"], PROJECT_INSTRUCTION_LIMIT):
+            return False
+        fields = fields | {"projectInstruction"}
+    if "pluginContext" in frame:
+        if not _bounded_prompt_block(frame["pluginContext"], PLUGIN_CONTEXT_LIMIT):
+            return False
+        fields = fields | {"pluginContext"}
     if "pictureBytes" in frame:
         return (_fields(frame, fields | {"pictureBytes"}) and
                 type(frame["pictureBytes"]) is int and 33 <= frame["pictureBytes"] <= 8 * 1024 * 1024)
@@ -209,6 +225,16 @@ class AIService:
             self._status(reply, request_id)
         elif kind == "preview_attachment" and _fields(frame, {"path"}) and _text(frame["path"], 16 * 1024):
             self._preview_attachment(reply, request_id, frame["path"])
+        elif kind == "web_fetch" and _fields(frame, {"url"}) and _text(frame["url"], 1024):
+            self._handle_web_fetch(reply, request_id, frame["url"])
+        elif kind == "table_inspect" and (
+            (_fields(frame, {"path"}) and _text(frame["path"], 16 * 1024))
+            or (_fields(frame, {"csvText"}) and _text(frame["csvText"], 128 * 1024))
+        ):
+            self._handle_table_inspect(reply, request_id, frame.get("path"), frame.get("csvText"))
+        elif (kind == "citation_format" and _fields(frame, {"rawText", "style"})
+              and _text(frame["rawText"], 8192) and isinstance(frame.get("style"), str)):
+            self._handle_citation_format(reply, request_id, frame["rawText"], frame["style"])
         elif (kind == "start" and _attached_files(frame)
               and _id(frame["session"]) and _text(frame["text"], TEXT_LIMIT) and _history(frame["history"])):
             self._start(source, reply, frame)
@@ -435,6 +461,33 @@ class AIService:
         else:
             reply("rejected", id=request_id, code=(result.code if result else None) or "invalid_response")
 
+    def _web_fetch_origin_override(self) -> str | None:
+        return None
+
+    def _handle_web_fetch(self, reply: Callable, request_id: int, url: str) -> None:
+        try:
+            data = fetch_public_webpage(url, allow_loopback_origin=self._web_fetch_origin_override())
+        except WebFetchError as exc:
+            reply("rejected", id=request_id, code=exc.code)
+        else:
+            reply("web_fetched", id=request_id, data=data)
+
+    def _handle_table_inspect(self, reply: Callable, request_id: int, path: str | None, csv_text: str | None) -> None:
+        try:
+            data = inspect_spreadsheet(path=path, csv_text=csv_text)
+        except (ValueError, OSError):
+            reply("rejected", id=request_id, code="bad_input")
+        else:
+            reply("table_inspected", id=request_id, data=data)
+
+    def _handle_citation_format(self, reply: Callable, request_id: int, raw_text: str, style: str) -> None:
+        try:
+            data = format_citation(raw_text, style)
+        except ValueError:
+            reply("rejected", id=request_id, code="bad_input")
+        else:
+            reply("citation_formatted", id=request_id, data=data)
+
     def _preview_attachment(self, reply: Callable, request_id: int, path: str) -> None:
         result = parse_selected_attachment(path)
         if result.attachment is None:
@@ -552,9 +605,19 @@ class AIService:
             context[-1]["content"] = [{"type": "text", "text": question},
                                       {"type": "image_url", "image_url": {"url": url}}]
         context = apply_persona(context, config.persona, "chat")
+        extra_sections: list[str] = []
+        project_instruction = frame.get("projectInstruction")
+        if isinstance(project_instruction, str) and project_instruction.strip():
+            extra_sections.append(f"[项目专属指令]\n{project_instruction.strip()}")
         memory_block = frame.get("memory")
         if isinstance(memory_block, str) and memory_block.strip():
-            context = [{**context[0], "content": f"{context[0]['content']}\n\n{memory_block}"}, *context[1:]]
+            extra_sections.append(memory_block.strip())
+        plugin_context = frame.get("pluginContext")
+        if isinstance(plugin_context, str) and plugin_context.strip():
+            extra_sections.append(f"[插件上下文]\n{plugin_context.strip()}")
+        if extra_sections:
+            joined = "\n\n".join(extra_sections)
+            context = [{**context[0], "content": f"{context[0]['content']}\n\n{joined}"}, *context[1:]]
         execution = ProviderExecution(provider, ChatRequest(config, key, context))
         if cancelled.is_set():
             execution.stop()

@@ -29,7 +29,27 @@ import {
 } from '../state/memory'
 import { loadProfileAvatar } from '../components/profile-avatar'
 import { Settings } from './settings'
-import { WorkspaceModule, type WorkspaceModulePage } from './workspace-modules'
+import { PluginToolDialog, WorkspaceModule, type ActivePluginContext, type WorkspaceModulePage } from './workspace-modules'
+import {
+  BUILTIN_CITATION,
+  BUILTIN_CODE_REVIEW,
+  BUILTIN_TABLE_CLEAN,
+  BUILTIN_WEB_READER,
+  CODE_REVIEW_CONTEXT,
+  defaultPluginSnapshot,
+  emptyProjectSnapshot,
+  emptyScheduleSnapshot,
+  managePlugins,
+  manageProjects,
+  manageSchedules,
+  type CustomPlugin,
+  type PluginSnapshot,
+  type Project,
+  type ProjectFileEntry,
+  type ProjectSnapshot,
+  type RunRecord,
+  type ScheduleSnapshot,
+} from '../state/workspace'
 
 const nativeWindow = native ? getCurrentWindow() : null
 const galleryEnabled = import.meta.env.DEV || import.meta.env.VITE_M3_PREVIEW === '1'
@@ -117,6 +137,14 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [notice, setNotice] = useState('')
   const [providerPrompt, setProviderPrompt] = useState<{ provider: AiProvider; model: string } | null>(null)
   const [memoryToast, setMemoryToast] = useState<{ text: string; action?: boolean } | null>(null)
+  const [scheduleToast, setScheduleToast] = useState<RunRecord | null>(null)
+  const [projectSnapshot, setProjectSnapshot] = useState<ProjectSnapshot>(emptyProjectSnapshot)
+  const [pluginSnapshot, setPluginSnapshot] = useState<PluginSnapshot>(defaultPluginSnapshot)
+  const [scheduleSnapshot, setScheduleSnapshot] = useState<ScheduleSnapshot>(emptyScheduleSnapshot)
+  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
+  const [projectFilePicker, setProjectFilePicker] = useState<ProjectFileEntry[] | null>(null)
+  const [activePluginContext, setActivePluginContext] = useState<ActivePluginContext | null>(null)
+  const [chatPluginTool, setChatPluginTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
   const [memorySnapshot, setMemorySnapshot] = useState<MemorySnapshot>({ schema_version: 1, enabled: true, items: [] })
   const [memoryDraft, setMemoryDraft] = useState<{ content: string; category: MemoryCategory } | null>(null)
   const [memorySaving, setMemorySaving] = useState(false)
@@ -165,6 +193,15 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     let active = true
     void manageMemory({ kind: 'read' }).then(snap => {
       if (active) setMemorySnapshot(snap)
+    }).catch(() => undefined)
+    void manageProjects({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+    }).catch(() => undefined)
+    void managePlugins({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setPluginSnapshot(reply.snapshot)
+    }).catch(() => undefined)
+    void manageSchedules({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setScheduleSnapshot(reply.snapshot)
     }).catch(() => undefined)
     return () => { active = false }
   }, [])
@@ -465,9 +502,17 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     void opacity.catch(error => { if (live) setNotice(safeMessage(error)) })
     const alerts = listen<string>('naiwa-system-error', event => { if (live) setNotice(safeMessage(event.payload)) })
     void alerts.catch(error => { if (live) setNotice(safeMessage(error)) })
+    const schedEvents = listen<RunRecord>('naiwa-schedule-event', event => {
+      if (!live) return
+      setScheduleToast(event.payload)
+      void manageSchedules({ kind: 'read' }).then(reply => {
+        if (live && reply.kind === 'snapshot') setScheduleSnapshot(reply.snapshot)
+      }).catch(() => undefined)
+    })
+    void schedEvents.catch(() => undefined)
     return () => {
       live = false
-      for (const subscription of [subscribed, opacity, alerts, petEvents]) void subscription.then(stop => stop(), () => undefined)
+      for (const subscription of [subscribed, opacity, alerts, petEvents, schedEvents]) void subscription.then(stop => stop(), () => undefined)
     }
   }, [])
 
@@ -516,24 +561,86 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     }
   }
 
+  const activeId = chat.activeSession?.id
+  const activeProjectId = (activeId !== undefined ? projectSnapshot.session_projects[String(activeId)] : undefined) ?? pendingProjectId
+  const activeProject = activeProjectId ? projectSnapshot.projects.find(item => item.id === activeProjectId) ?? null : null
+
+  useEffect(() => {
+    if (activeId !== undefined && pendingProjectId && !projectSnapshot.session_projects[String(activeId)]) {
+      const bindTarget = pendingProjectId
+      void manageProjects({ kind: 'bind_session', session_id: activeId, project_id: bindTarget }).then(reply => {
+        if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+        setPendingProjectId(current => current === bindTarget ? null : current)
+      }).catch(() => undefined)
+    }
+  }, [activeId, pendingProjectId, projectSnapshot.session_projects])
+
+  async function enterProjectChat(project: Project, startNew: boolean) {
+    if (startNew) {
+      if (await chat.newChat()) {
+        chat.setQuery('')
+        setPendingProjectId(project.id)
+        prepareChatView()
+      }
+      return
+    }
+    if (activeId !== undefined) {
+      const reply = await manageProjects({ kind: 'bind_session', session_id: activeId, project_id: project.id })
+      if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+    } else {
+      setPendingProjectId(project.id)
+    }
+    setPage('chat')
+  }
+
+  async function leaveProjectContext() {
+    setPendingProjectId(null)
+    if (activeId !== undefined && projectSnapshot.session_projects[String(activeId)]) {
+      const reply = await manageProjects({ kind: 'bind_session', session_id: activeId, project_id: null })
+      if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+    }
+  }
+
+  async function openProjectFilePicker() {
+    if (!activeProject?.directory) return
+    try {
+      const reply = await manageProjects({ kind: 'list_files', id: activeProject.id })
+      if (reply.kind === 'files') setProjectFilePicker(reply.files)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    }
+  }
+
+  function activatePluginContext(ctx: ActivePluginContext) {
+    setActivePluginContext(ctx)
+    if (ctx.draftPrefix && !draft.trim()) setDraft(ctx.draftPrefix)
+    setPage('chat')
+    requestAnimationFrame(() => editor.current?.focus())
+  }
+
   function submit(ids?: number[], imageGrant?: string) {
     const cleanDraft = draft.trim()
     const payloadText = cleanDraft || (imageGrant ? '请分析这张图片。' : ids?.length ? '请分析这些附件。' : '')
     if (!payloadText) return false
+    const extra = (activeProject || activePluginContext)
+      ? { projectId: activeProject?.id, pluginContext: activePluginContext?.context }
+      : undefined
     const hasExplicitMemory = !ids?.length && !imageGrant && Boolean(detectExplicitMemory(cleanDraft))
     if (hasExplicitMemory) {
       setDraft('')
       setNotice('')
+      setActivePluginContext(null)
       followBottom.current = true
       setAwayFromBottom(false)
       void processExplicitMemory(cleanDraft).finally(() => {
-        chat.send(payloadText, undefined, ids, imageGrant)
+        chat.send(payloadText, undefined, ids, imageGrant, undefined, extra)
       })
       return true
     }
-    if (!chat.send(payloadText, undefined, ids, imageGrant)) return false
+    if (!chat.send(payloadText, undefined, ids, imageGrant, undefined, extra)) return false
     setDraft('')
     setNotice('')
+    setActivePluginContext(null)
     followBottom.current = true
     setAwayFromBottom(false)
     return true
@@ -550,6 +657,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   }
 
   async function newChat() {
+    setPendingProjectId(null)
+    setActivePluginContext(null)
     if (await chat.newChat()) {
       chat.setQuery('')
       prepareChatView()
@@ -664,9 +773,15 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const effectiveThinking: ThinkingEffort = thinkingSupported ? (aiStatus?.thinking_effort ?? localThinking) : 'off'
   const dark = mode === 'dark'
   const window = nativeWindow
-  const activeId = chat.activeSession?.id
   const welcomePrompts = [t('welcome.prompt1'), t('welcome.prompt2'), t('welcome.prompt3')]
   const isModulePage = page === 'projects' || page === 'plugins' || page === 'schedules' || page === 'extensions'
+  const enabledBuiltins = [
+    pluginSnapshot.builtin_enabled[BUILTIN_WEB_READER] && { id: BUILTIN_WEB_READER, label: isEn ? 'Web Reader' : '网页摘要' },
+    pluginSnapshot.builtin_enabled[BUILTIN_CODE_REVIEW] && { id: BUILTIN_CODE_REVIEW, label: isEn ? 'Code Review' : '代码审阅' },
+    pluginSnapshot.builtin_enabled[BUILTIN_TABLE_CLEAN] && { id: BUILTIN_TABLE_CLEAN, label: isEn ? 'Table Helper' : '表格公式' },
+    pluginSnapshot.builtin_enabled[BUILTIN_CITATION] && { id: BUILTIN_CITATION, label: isEn ? 'Citation' : '引用格式' },
+  ].filter(Boolean) as { id: string; label: string }[]
+  const enabledCustomPlugins = pluginSnapshot.custom.filter(item => item.enabled)
 
   const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} query={chat.query} onQuery={chat.setQuery}
     activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating} onChat={() => navigate('chat')}
@@ -712,6 +827,15 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
             <motion.section key={page} className={page === 'chat' ? 'pane chat-pane' : 'pane page-pane'}
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.14 }}>
               {page === 'chat' && <>
+                {activeProject && <div className="project-context-bar" role="status">
+                  <Icon name="projects" />
+                  <strong>{activeProject.name}</strong>
+                  {activeProject.directory && <small className="muted" title={activeProject.directory}>{activeProject.directory}</small>}
+                  <div className="project-bar-actions">
+                    {activeProject.directory && native && <Button variant="soft" onClick={() => void openProjectFilePicker()}><Icon name="folder" />{t('projects.pickFile')}</Button>}
+                    <Button variant="ghost" onClick={() => void leaveProjectContext()}>{t('projects.leaveContext')}</Button>
+                  </div>
+                </div>}
                 <div className="chat-body">
                   <Wallpaper saved={personal} />
                   <div className="conversation" ref={list} aria-label={t('chat.regionLabel')} role="region" tabIndex={0}
@@ -747,6 +871,40 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                   {awayFromBottom && <ScrollToBottom onClick={scrollToLatest} />}
                 </div>
                 <div className="composer-region">
+                  {scheduleToast && <div className="column"><div className="chat-banner" role="status">
+                    <Icon name="schedules" />
+                    <span>{`【${scheduleToast.task_name}】${scheduleToast.summary}`}</span>
+                    {scheduleToast.session_id !== null && <Button type="button" variant="soft" className="chat-banner-btn" onClick={() => {
+                      const sid = scheduleToast.session_id!
+                      setScheduleToast(null)
+                      void selectChat(sid)
+                    }}>{t('schedules.openSession')}</Button>}
+                    <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setScheduleToast(null)}><Icon name="close" /></Button>
+                  </div></div>}
+                  {activePluginContext && <div className="column"><div className="chat-banner" role="status">
+                    <Icon name="plugins" />
+                    <span>{t('plugins.activeContext', { name: activePluginContext.name })}</span>
+                    <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setActivePluginContext(null)}><Icon name="close" /></Button>
+                  </div></div>}
+                  {(enabledBuiltins.length > 0 || enabledCustomPlugins.length > 0) && <div className="column"><div className="plugin-chip-bar">
+                    {enabledBuiltins.map(item => <Button key={item.id} type="button" variant="ghost" className="chat-banner-btn" disabled={busy}
+                      onClick={() => {
+                        if (item.id === BUILTIN_CODE_REVIEW) {
+                          activatePluginContext({
+                            id: BUILTIN_CODE_REVIEW,
+                            name: item.label,
+                            context: CODE_REVIEW_CONTEXT,
+                            draftPrefix: isEn ? 'Review this code:\n' : '请审阅以下代码：\n',
+                          })
+                        } else {
+                          setChatPluginTool({ id: item.id })
+                        }
+                      }}><Icon name="plugins" />{item.label}</Button>)}
+                    {enabledCustomPlugins.map(item => <Button key={item.id} type="button" variant="ghost" className="chat-banner-btn" disabled={busy}
+                      onClick={() => activatePluginContext({ id: item.id, name: item.name, context: item.system_instruction, draftPrefix: item.prompt_template || undefined })}>
+                      <Icon name="plugins" />{item.name}
+                    </Button>)}
+                  </div></div>}
                   {providerPrompt && <div className="column"><div className="chat-banner" role="status">
                     <Icon name="model" />
                     <span>{t('model.needKeyBanner', { provider: providerLabel(providerPrompt.provider, isEn), model: providerPrompt.model })}</span>
@@ -799,7 +957,10 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                   </Composer>
                 </div>
               </>}
-              {isModulePage && <WorkspaceModule page={page} />}
+              {isModulePage && <WorkspaceModule page={page}
+                projectSnapshot={projectSnapshot} onProjectSnapshot={setProjectSnapshot} onEnterProject={(proj, fresh) => void enterProjectChat(proj, fresh)}
+                pluginSnapshot={pluginSnapshot} onPluginSnapshot={setPluginSnapshot} onActivatePluginContext={activatePluginContext} activeProject={activeProject}
+                scheduleSnapshot={scheduleSnapshot} onScheduleSnapshot={setScheduleSnapshot} onOpenSession={sid => void selectChat(sid)} />}
               {page === 'settings' && <Settings personal={personal} onPersonal={setPersonal} key={`${settingsStart}:${settingsAiProvider ?? ''}`} startCategory={settingsStart} initialAiProvider={settingsAiProvider}
                 theme={theme} setTheme={choice => applyAppearance({ theme: choice })}
                 language={language} setLanguage={choice => applyAppearance({ language: choice as LanguagePreference })}
@@ -827,6 +988,19 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
           </AnimatePresence>
         </main>
       </div>
+      {projectFilePicker && activeProject && <Dialog open title={t('projects.pickFile')} description={activeProject.directory ?? ''}
+        onOpenChange={open => { if (!open) setProjectFilePicker(null) }}
+        actions={<Button onClick={() => setProjectFilePicker(null)}>{t('common.close')}</Button>}>
+        {projectFilePicker.length === 0 ? <p className="muted">{isEn ? 'No supported files found in bound folder.' : '绑定目录中未找到可选安全文件（已自动跳过敏感密钥文件与隐藏目录）。'}</p>
+          : <div className="file-picker-list">
+            {projectFilePicker.map(file => <button key={file.relative_path} type="button" className="file-picker-row" onClick={() => {
+              void attachments.addProjectFile(activeProject.id, file.relative_path)
+              setProjectFilePicker(null)
+            }}><span>{file.relative_path}</span><small className="muted">{`${Math.max(1, Math.round(file.size_bytes / 1024))} KB`}</small></button>)}
+          </div>}
+      </Dialog>}
+      <PluginToolDialog key={chatPluginTool?.id ?? 'closed'} toolId={chatPluginTool?.id ?? null} customPlugin={chatPluginTool?.custom ?? null} activeProject={activeProject}
+        onClose={() => setChatPluginTool(null)} onSendToChat={activatePluginContext} />
       {quick !== null && <Dialog open title="快捷提问" description="发送后会在桌宠气泡和主窗口中同步显示回答。"
         onOpenChange={open => { if (!open) setQuick(null) }}
         actions={<><Button onClick={() => setQuick(null)}>{t('common.cancel')}</Button><Button variant="primary"

@@ -21,7 +21,16 @@ export type AiStatus = {
   images: boolean
   timeout_seconds: number
 }
-type AiRequest = { id: number; session: number; text: string; history: HistoryItem[]; attachmentIds?: number[]; imageGrant?: string }
+type AiRequest = {
+  id: number
+  session: number
+  text: string
+  history: HistoryItem[]
+  attachmentIds?: number[]
+  imageGrant?: string
+  projectId?: string
+  pluginContext?: string
+}
 type Terminal = { status: 'completed' | 'cancelled' } | { status: 'timed_out' | 'failed'; code: string }
 export type WindowAction = 'topmost' | 'passive' | 'compact' | 'activate' | 'shortcut' | 'close_to_tray' | 'restore_position'
 export type ShortcutAction = 'visibility' | 'assistant' | 'quiz' | 'pet' | 'region' | 'screen' | 'compact'
@@ -81,7 +90,11 @@ export type Attachment = {
   reason: string | null; kind: string | null; size_bytes: number | null; estimated_tokens: number | null
   truncated: boolean; preview: string | null; estimated_cny: number | null; pricing_date: string | null
 }
-type AttachmentAction = { kind: 'choose' | 'clear' } | { kind: 'parse' | 'retry' | 'remove'; id: number } | { kind: 'authorize'; ids: number[] }
+type AttachmentAction =
+  | { kind: 'choose' | 'clear' }
+  | { kind: 'add_project_file'; project_id: string; relative_path: string }
+  | { kind: 'parse' | 'retry' | 'remove'; id: number }
+  | { kind: 'authorize'; ids: number[] }
 
 export function manageAttachments(action: AttachmentAction) {
   return invoke<Attachment[]>('attachment_manage', { action })

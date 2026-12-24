@@ -177,6 +177,25 @@ impl Pet {
         image
     }
 
+    pub async fn try_notify(&self, text: &str) -> Result<(), Error> {
+        let mut guard = self.0.lock().await;
+        let Some(session) = guard.as_mut() else {
+            return Ok(());
+        };
+        if session.child.try_wait()?.is_some() {
+            *guard = None;
+            return Ok(());
+        }
+        if session.connection.is_none() {
+            return Ok(());
+        }
+        let preview: String = text.chars().take(600).collect();
+        let _ = session
+            .perform(Action::Answer { text: preview }, false)
+            .await;
+        Ok(())
+    }
+
     pub async fn toggle(&self) -> Result<(), Error> {
         let mut guard = self.0.lock().await;
         let session = guard.as_mut().ok_or(Error::Exited)?;

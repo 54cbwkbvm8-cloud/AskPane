@@ -138,7 +138,14 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
     return current.current ? linearTurn(current.current.messages, id)?.question : undefined
   }
 
-  function send(text: string, revision?: number, attachmentIds?: number[], imageGrant?: string, bubbleDark?: boolean) {
+  function send(
+    text: string,
+    revision?: number,
+    attachmentIds?: number[],
+    imageGrant?: string,
+    bubbleDark?: boolean,
+    extra?: { projectId?: string; pluginContext?: string },
+  ) {
     if (locked.current || active.current || loading || !text.trim() || !inputFits(text)) return false
     const controller = new AbortController()
     const petState = (stage: 'idle' | 'thinking' | 'responding' | 'error') => {
@@ -185,7 +192,11 @@ export function useChat(initial: () => Message[], aiStatus: AiStatus | null, onF
             }, 2000)
           }
           try {
-            const result = await streamAnswer({ id, session: sessionId, text, history: contextFor(prefix), attachmentIds, imageGrant }, chunk => {
+            const result = await streamAnswer({
+              id, session: sessionId, text, history: contextFor(prefix), attachmentIds, imageGrant,
+              ...(extra?.projectId ? { projectId: extra.projectId } : {}),
+              ...(extra?.pluginContext ? { pluginContext: extra.pluginContext } : {}),
+            }, chunk => {
               if (chunk.id !== id || chunk.session !== sessionId || chunk.seq !== expected || controller.signal.aborted) return
               if (expected === 0) petState('responding')
               expected++

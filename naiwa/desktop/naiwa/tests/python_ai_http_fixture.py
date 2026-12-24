@@ -27,6 +27,9 @@ def main() -> int:
             def _check_origin(self, _config: AppConfig) -> None:
                 return
 
+            def _web_fetch_origin_override(self) -> str | None:
+                return origin
+
             def _configuration(self):
                 effective, prompt = super()._configuration()
                 return replace(effective, base_url=origin, timeout_seconds=1), prompt

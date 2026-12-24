@@ -17,6 +17,34 @@ use windows_sys::Win32::{
     },
 };
 
+#[repr(C)]
+struct BrowseInfoW {
+    hwnd_owner: HWND,
+    pidl_root: *const std::ffi::c_void,
+    psz_display_name: *mut u16,
+    lpsz_title: *const u16,
+    ul_flags: u32,
+    lpfn: *const std::ffi::c_void,
+    lparam: isize,
+    i_image: i32,
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHBrowseForFolderW(lpbi: *mut BrowseInfoW) -> *mut std::ffi::c_void;
+    fn SHGetPathFromIDListW(pidl: *const std::ffi::c_void, psz_path: *mut u16) -> i32;
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    fn CoTaskMemFree(pv: *mut std::ffi::c_void);
+}
+
+const BIF_RETURNONLYFSDIRS: u32 = 0x0000_0001;
+const BIF_EDITBOX: u32 = 0x0000_0010;
+const BIF_NEWDIALOGSTYLE: u32 = 0x0000_0040;
+const BIF_NONEWFOLDERBUTTON: u32 = 0x0000_0200;
+
 static PICKER: Mutex<()> = Mutex::new(());
 
 pub(crate) async fn select_files(
@@ -40,6 +68,74 @@ pub(crate) async fn select_files(
         })
         .map_err(|_| Error::Io)?;
     receiver.await.map_err(|_| Error::Io)?
+}
+
+pub(crate) async fn select_folder(
+    window: WebviewWindow,
+    title: &'static str,
+) -> Result<Option<PathBuf>, Error> {
+    if window.label() != "main" {
+        return Err(Error::Identity);
+    }
+    let (sender, receiver) = oneshot::channel();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = owner
+                .hwnd()
+                .map_err(|_| Error::Io)
+                .and_then(|hwnd| pick_folder(hwnd.0, title));
+            let _ = sender.send(result);
+        })
+        .map_err(|_| Error::Io)?;
+    receiver.await.map_err(|_| Error::Io)?
+}
+
+pub(crate) fn pick_folder(parent: HWND, title: &str) -> Result<Option<PathBuf>, Error> {
+    let _gate = PICKER.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => Error::Busy,
+        TryLockError::Poisoned(_) => Error::Io,
+    })?;
+    if parent.is_null() {
+        return Err(Error::Identity);
+    }
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    let mut display_name = vec![0u16; 260];
+    let mut info = BrowseInfoW {
+        hwnd_owner: parent,
+        pidl_root: std::ptr::null(),
+        psz_display_name: display_name.as_mut_ptr(),
+        lpsz_title: title.as_ptr(),
+        ul_flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX | BIF_NONEWFOLDERBUTTON,
+        lpfn: std::ptr::null(),
+        lparam: 0,
+        i_image: 0,
+    };
+    // SAFETY: `info` points to stack/heap buffers valid for the modal call duration.
+    let pidl = unsafe { SHBrowseForFolderW(&mut info) };
+    if pidl.is_null() {
+        return Ok(None);
+    }
+    let mut path_buf = vec![0u16; 32_768];
+    // SAFETY: `pidl` is non-null from SHBrowseForFolderW and `path_buf` is writable.
+    let ok = unsafe { SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr()) };
+    // SAFETY: `pidl` was allocated by the shell allocator.
+    unsafe { CoTaskMemFree(pidl) };
+    if ok == 0 {
+        return Err(Error::BadInput);
+    }
+    let len = path_buf
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(path_buf.len());
+    if len == 0 {
+        return Err(Error::BadInput);
+    }
+    let path = PathBuf::from(OsString::from_wide(&path_buf[..len]));
+    if !path.is_absolute() {
+        return Err(Error::BadInput);
+    }
+    Ok(Some(path))
 }
 
 pub(crate) fn pick_files(

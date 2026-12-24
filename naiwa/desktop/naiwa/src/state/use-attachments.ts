@@ -60,6 +60,14 @@ export function useAttachments(notify: (message: string) => void) {
     } catch (error) { if (ticket === generation.current) notify(safeMessage(error)) }
   }
 
+  async function addProjectFile(project_id: string, relative_path: string) {
+    const ticket = generation.current
+    try {
+      const values = await manageAttachments({ kind: 'add_project_file', project_id, relative_path })
+      if (ticket === generation.current) setItems(values)
+    } catch (error) { if (ticket === generation.current) notify(safeMessage(error)) }
+  }
+
   async function remove(id: number) {
     const ticket = generation.current
     try {
@@ -106,6 +114,6 @@ export function useAttachments(notify: (message: string) => void) {
     finally { approving.current = false }
   }
 
-  return { items, detail: items.find(item => item.id === detailId), setDetailId, choose, remove, retry, clear, approve,
+  return { items, detail: items.find(item => item.id === detailId), setDetailId, choose, addProjectFile, remove, retry, clear, approve,
     confirmation, setConfirmation, parsing: items.some(item => item.state === 'queued' || item.state === 'parsing') }
 }

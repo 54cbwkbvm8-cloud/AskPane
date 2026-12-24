@@ -92,11 +92,23 @@ impl Preview {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Choose {},
-    Parse { id: u32 },
-    Retry { id: u32 },
-    Remove { id: u32 },
+    AddProjectFile {
+        project_id: String,
+        relative_path: String,
+    },
+    Parse {
+        id: u32,
+    },
+    Retry {
+        id: u32,
+    },
+    Remove {
+        id: u32,
+    },
     Clear {},
-    Authorize { ids: Vec<u32> },
+    Authorize {
+        ids: Vec<u32>,
+    },
 }
 
 #[derive(Serialize)]
@@ -187,6 +199,53 @@ pub async fn attachment_manage(
                 let id = deck.next_id;
                 deck.items.push(Selected {
                     path,
+                    signature: None,
+                    metadata: Attachment {
+                        id,
+                        name,
+                        state: "queued".to_owned(),
+                        reason: None,
+                        kind: None,
+                        size_bytes: None,
+                        estimated_tokens: None,
+                        truncated: false,
+                        preview: None,
+                        estimated_cny: None,
+                        pricing_date: None,
+                    },
+                });
+            }
+            Ok(deck.list())
+        }
+        Action::AddProjectFile {
+            project_id,
+            relative_path,
+        } => {
+            let resolved = crate::projects::resolve_project_file(
+                window.app_handle(),
+                &project_id,
+                &relative_path,
+            )?;
+            if !file_picker::is_local_path(&resolved)
+                || resolved.to_str().is_none_or(|raw| raw.len() > 16 * 1024)
+            {
+                return Err(Error::BadInput);
+            }
+            let mut deck = state.0.lock().map_err(|_| Error::Io)?;
+            if deck.items.len() >= MAX_FILES {
+                return Err(Error::AttachmentLimit);
+            }
+            let name = resolved
+                .file_name()
+                .and_then(|part| part.to_str())
+                .ok_or(Error::BadInput)?
+                .to_owned();
+            if !deck.items.iter().any(|item| item.path == resolved) {
+                deck.authorized.clear();
+                deck.next_id = deck.next_id.checked_add(1).ok_or(Error::BadInput)?;
+                let id = deck.next_id;
+                deck.items.push(Selected {
+                    path: resolved,
                     signature: None,
                     metadata: Attachment {
                         id,
