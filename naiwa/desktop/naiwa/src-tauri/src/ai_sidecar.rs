@@ -183,10 +183,22 @@ pub enum Code {
     ToolsUnsupported,
 }
 
+fn deserialize_tool_arguments<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    match val {
+        Value::String(s) => Ok(s),
+        other => serde_json::to_string(&other).map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AgentToolCall {
     pub id: String,
     pub name: String,
+    #[serde(deserialize_with = "deserialize_tool_arguments")]
     pub arguments: String,
 }
 
@@ -1414,5 +1426,31 @@ mod tests {
                 Err(Error::Protocol)
             ));
         }
+    }
+
+    #[test]
+    fn agent_tool_call_accepts_object_and_string_arguments() {
+        let from_obj: AgentTurnOutcome = serde_json::from_value(json!({
+            "text": "",
+            "tool_calls": [
+                { "id": "call_1", "name": "fs_list_dir", "arguments": { "relative_path": "src" } }
+            ]
+        }))
+        .expect("object arguments should deserialize");
+        assert_eq!(from_obj.tool_calls.len(), 1);
+        let parsed: Value = serde_json::from_str(&from_obj.tool_calls[0].arguments).unwrap();
+        assert_eq!(parsed["relative_path"], "src");
+
+        let from_str: AgentTurnOutcome = serde_json::from_value(json!({
+            "text": "ok",
+            "tool_calls": [
+                { "id": "call_2", "name": "fs_write_file", "arguments": "{\"relative_path\":\"a.txt\"}" }
+            ]
+        }))
+        .expect("string arguments should deserialize");
+        assert_eq!(
+            from_str.tool_calls[0].arguments,
+            "{\"relative_path\":\"a.txt\"}"
+        );
     }
 }

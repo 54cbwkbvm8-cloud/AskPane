@@ -214,6 +214,19 @@ class Stage4CloudWorkspaceTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_ai_service_cloud_token_uses_settings_store_path(self):
+        from ai_quiz_overlay.config import AppConfig
+        from ai_quiz_overlay.services.ai_service import AIService
+        from ai_quiz_overlay.services.modern_ai_settings import ModernAISettingsStore, SETTINGS_FILE_NAME
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = ModernAISettingsStore(root / SETTINGS_FILE_NAME, root / "config.yaml")
+            service = AIService(AppConfig, lambda: None, lambda: False, settings=store)
+            cred = service._cloud_credential("https://sandbox.example.org")
+            self.assertEqual(cred.path.parent, root)
+            self.assertTrue(cred.path.name.startswith("cloud-workspace-"))
+
 
 if __name__ == "__main__":
     unittest.main()

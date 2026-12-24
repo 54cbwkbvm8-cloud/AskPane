@@ -549,32 +549,35 @@ input.ui-range, .setting-actions input.ui-range {
 .module-card-meta { margin: 0; padding: 7px 9px; border-radius: calc(var(--radius-control) - 2px); background: var(--app-well); font-size: 11.5px; line-height: 1.5; color: var(--app-muted); }
 .module-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
 .module-card-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.module-empty { padding: 28px 18px; border: 1px dashed var(--border); border-radius: var(--radius-lg); color: var(--muted); text-align: center; font-size: 13px; }
+.module-empty { padding: 28px 18px; border: 1px dashed var(--app-edge); border-radius: var(--radius-panel); color: var(--app-muted); text-align: center; font-size: 13px; }
 .module-row-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.module-checkbox { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.module-checkbox { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--app-text); cursor: pointer; }
 .module-checkbox input { margin-top: 2px; }
-.module-history-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
-.module-history-summary { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
-.project-context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); font-size: 12.5px; flex-wrap: wrap; }
-.project-context-bar strong { font-weight: 600; color: var(--text); }
+.module-history-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 14px; border: 1px solid var(--app-edge); border-radius: var(--radius-control); background: var(--app-panel); }
+.module-history-summary { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--app-muted); white-space: pre-wrap; word-break: break-word; }
+.project-context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--app-edge); background: var(--app-well); font-size: 12.5px; flex-wrap: wrap; }
+.project-context-bar > svg { width: 15px; height: 15px; flex: none; color: var(--app-muted); }
+.project-context-bar strong { font-weight: 600; color: var(--app-text); }
 .project-context-bar .project-bar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 6px; }
-.plugin-preview-box { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-subtle); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+.plugin-preview-box { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: var(--radius-control); border: 1px solid var(--app-edge); background: var(--app-well); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
 .plugin-chip-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .file-picker-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
-.file-picker-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; text-align: left; font-size: 12.5px; color: var(--text); }
-.file-picker-row:hover { background: var(--surface-subtle); }
+.file-picker-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--app-edge); border-radius: var(--radius-control); background: var(--app-panel); cursor: pointer; text-align: left; font-size: 12.5px; color: var(--app-text); }
+.file-picker-row:hover { background: var(--app-hover); }
 .agent-panel { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
-.agent-scope-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: 12.5px; flex-wrap: wrap; }
+.agent-panel svg { width: 15px; height: 15px; flex: none; }
+.agent-scope-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--app-edge); border-radius: var(--radius-control); background: var(--app-well); font-size: 12.5px; flex-wrap: wrap; color: var(--app-text); }
+.agent-scope-bar > svg { color: var(--app-muted); }
 .agent-scope-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 6px; }
-.approval-card, .cloud-setup-card, .cloud-log-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius-lg); border: 1.5px solid var(--accent); background: var(--surface); }
-.approval-card-head { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
-.approval-target { margin: 0; font-size: 12.5px; color: var(--muted); word-break: break-all; }
-.approval-diff, .agent-step-output { margin: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-subtle); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.5; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.approval-card, .cloud-setup-card, .cloud-log-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius-panel); border: 1.5px solid var(--app-primary); background: var(--app-panel); }
+.approval-card-head { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; color: var(--app-text); }
+.approval-target { margin: 0; font-size: 12.5px; color: var(--app-muted); word-break: break-all; }
+.approval-diff, .agent-step-output { margin: 0; padding: 10px 12px; border-radius: var(--radius-control); background: var(--app-well); border: 1px solid var(--app-edge); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--app-text); }
 .approval-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .agent-steps { display: flex; flex-direction: column; gap: 6px; }
-.agent-step-card { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; }
-.agent-step-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; text-align: left; }
-.agent-step-head:hover { background: var(--surface-subtle); }
+.agent-step-card { border: 1px solid var(--app-edge); border-radius: var(--radius-control); background: var(--app-panel); overflow: hidden; }
+.agent-step-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; background: transparent; color: var(--app-text); font-size: 12.5px; cursor: pointer; text-align: left; }
+.agent-step-head:hover { background: var(--app-hover); }
 .agent-step-status { margin-inline-start: auto; display: flex; align-items: center; gap: 6px; }
 .cloud-quick-row { display: flex; align-items: center; gap: 8px; }
 .cloud-quick-row .ui-field { flex: 1; }

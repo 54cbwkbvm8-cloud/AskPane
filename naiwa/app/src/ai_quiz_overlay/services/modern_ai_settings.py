@@ -215,6 +215,10 @@ class ModernAISettingsStore:
         self._path = path
         self._legacy_path = legacy_path
 
+    @property
+    def path(self) -> Path:
+        return self._path
+
     def credential(self, origin: str) -> BoundCredential:
         return BoundCredential(self._path.parent, origin)
 
