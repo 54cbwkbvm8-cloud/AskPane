@@ -1,5 +1,46 @@
 # 更新日志
 
+## [v1.2.0-rc.2](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.2.0-rc.2) · 2026-12-25
+
+本次预发布版本基于 `v1.2.0-rc.1` 分四批次全面演进：新增**冷启动手写动画、双模式登录（含本地托管认证服务端）与 2 步轻引导**、**Claude & Codex 兼容插件 / 技能（`SKILL.md`）/ GitHub 插件市场 / MCP 导入审核与输入框 `@` 唤起**、**工作模式 4 档二级权限控制**，并完成**整窗统一透明、侧栏多级项目树、消息操作栏同列对齐与智能欢迎页**等深度桌面精修。
+
+### 新增
+
+- **冷启动手写动画**：冷启动先弹性浮现圆角 Logo，再以仿 iOS `"hello"` 风格矢量描边书写 `AskPane`（约 2 秒完成，托盘唤出不重复）；角落提供「跳过」，支持系统「减少动画」降级与「设置 → 关于 → 重播启动动画」。
+- **双模式登录与零依赖本地认证服务**：
+  - **账号登录**：表单密码框左下放置「忘记密码」、右下放置「注册」；配套纯 Python 3.11+ 标准库与 SQLite 认证服务端（[`tools/auth-server/`](tools/auth-server/)，规范见 [AUTH_SERVER_README.md](docs/AUTH_SERVER_README.md)），密码与恢复口令采用独立 16 字节随机盐 + `scrypt`（回退 `PBKDF2-HMAC-SHA256` 260,000 轮）加盐哈希，服务端仅存会话令牌的 `SHA-256` 摘要；Rust 宿主挂入 Windows Job Object 自动托管（退出 0 残留），会话令牌经 Windows DPAPI 加密持久化，并支持后续切换至自托管公网 HTTPS 生产服务；
+  - **API 登录**：无需注册远程账号，填写显示昵称（可选快速保存加密 API Key）即可进入使用，昵称实时同步至侧栏左下角并可在设置中修改或退出切换账号。
+- **首次登录 2 步轻引导**：第 1 步设定职位/身份、回答语气与详细程度（实时注入系统提示词与首页推荐）；第 2 步提供零付费 API 的交互式表格教学动画（一键体验创建与编辑表格），支持随时跳过。
+- **工作模式 4 档二级权限控制**：底栏工作模式菜单在「本地电脑」「云端电脑」下新增参考 Claude / Codex 设计的 4 档权限子菜单——`仅规划 / 只读（read_only）`（拦截一切写盘与命令并写入 `blocked_read_only` 审计）、`每次询问（ask，默认）`（写操作与命令必须先看 Diff 人工批准）、`自动编辑（auto_edit）`（白名单目录内文件编辑自动执行并留 Diff 审计，命令/删除/外部 MCP 写工具仍需审批）与 `完全允许（full_allow）`（首次切换弹出高风险确认弹窗，且在全档位始终强制保留工作区白名单防穿越、`.env`/密钥黑名单、危险命令与 Git 写拦截、Job Object 与全量审计日志）。
+- **Claude & Codex 兼容插件 / 技能（Skills）/ GitHub 市场与 `@` 唤起**：
+  - 侧栏「插件」升级为 `插件 | 技能（Skills）| 插件市场` 三栏生态，支持自定义创建插件与标准 `skills/<slug>/SKILL.md`（YAML frontmatter）；
+  - 兼容解析并导入 Claude 插件包（`.claude-plugin/plugin.json`、`skills/*/SKILL.md`、`commands/*.md`、`.mcp.json`）与 Codex 插件/技能及 `config.toml` `[mcp_servers.*]`；外部导入的 MCP Server 强制进入 `待审核` 状态并禁用 Shell 包装器，绝不静默执行外部脚本或 Hook；
+  - 支持通过 `owner/repo` 或 GitHub URL 接入 GitHub 插件市场（公网固定 IPv4 HTTPS 访问 `api.github.com` / `raw.githubusercontent.com`，禁重定向与体积上限），自动识别 `marketplace.json` / `SKILL.md` / `plugin.json` 并一键安装声明式包；
+  - 移除输入框上方常驻插件栏，统一改为在输入框输入 `@` 向上唤起已启用插件、市场插件与技能并按需以标签芯片挂载（未唤起消耗 0 额外 Token）。
+
+### 优化与界面精修
+
+- **整窗统一透明度（20%–100%）**：移除局部透明补丁与反算不透明底板，统一在整窗根层按相同比例均匀透出桌面壁纸，消除局部白块割裂、黑边与圆角破损。
+- **移除「控件强度」并无损兼容旧配置**：从「设置 → 外观」移除冗余的控件强度选项，固定舒适默认底色；Rust `ui_preferences.rs` 继续无损读取旧版含 `emphasis` 字段的 `appearance-v1.json`。
+- **侧栏多级项目树与底部精简布局**：首页左侧栏以可展开/收起多级目录展示活跃项目（支持文件夹内 `+` 新建项目对话与 `···` 管理，搜索命中自动展开）；移除侧栏底部分隔横线并将「设置」移至底部用户行最右侧同行排布。
+- **欢迎页亲切问候与零 Token 智能推荐**：随本地时段、语言与用户昵称变换自然问候语；内置 48 条双语多场景推荐词库，结合引导画像、本机记忆、历史标题与活跃项目在本地纯规则打分去重推荐并支持「换一批」。
+- **消息操作栏对齐与 AI 模型排版**：用户与 AskPane 消息操作栏统一 `25px` 高度、`13px` SVG 图标与同行基线，AskPane 回答操作栏首按钮图标左缘严格与 `"AskPane"` 的 `"A"` 同列对齐，「复制 / 已复制」完整双语化（`Copy` / `Copied`）；修复「设置 → AI 模型」供应商选项卡卡片边距，完整展示 `https://api.deepseek.com`。
+
+### 修复
+
+- **补齐 Tauri 2 ACL 权限并精修手写 `s` 笔画**：在 `build.rs` 与 `capabilities/main-window.json` 中显式授权 `auth_manage` 与 `skills_manage` 命令权限，修正手写启动动画中字母 `s` 的路径曲线。
+- **完善 `1.2.0-rc.1 → 1.2.0-rc.2` 升级守卫清单**：在 `rc120-1-installed.tsv` 中补齐 `uninstall.exe` 摘要，确保从 `1.2.0-rc.1` 与 `1.1.0-rc.1` 原地升级均无残留目录。
+- **修复 Windows SQLite 句柄、市场相对路径与格式化检查**：修正 Windows 环境下本地认证 SQLite 测试句柄释放、GitHub 市场路径点号规范化、`rustfmt` 与 `clippy` 告警。
+
+### 验证与已知边界
+
+- **自动化检查与单元测试**：Mac 端 `tsc --noEmit`、`eslint` 0 错误 0 警告，Vitest **88/88**（24 测试文件），`vite build` 通过，`test_pet_distribution.py` **2/2** 通过；Windows Python **136/136**（15 模块，含 `test_auth_server` 与 `test_marketplace`）全部通过，冻结 `naiwa-ai.exe --auth-server` 独立启动通过；Windows AMD64 Rust `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过，`cargo test --release -- --test-threads=1` **69/70** 通过（唯一未过项 `pet::tests::existing_pet_v1_owns_pid_connects_reconnects_and_exits` 仅因非交互式远程会话缺少交互桌面窗口超时，桌宠二进制与 `1.2.0-rc.1` 逐字节一致）。
+- **安装包与三路径升级**：未签名 NSIS 安装程序 `AskPane-1.2.0-rc.2-Windows-x64-setup.exe`（`231,263,123 B` / `220.55 MiB`，SHA-256 `7b8f01e54e2b6906d7c1ac77bf3bb7527f2ca037827033f2d2cad3b6b8e43d5f`），运行时 `379` 项载荷（176 AMD64 PE、138 托管程序集、15 个 `.nwp`、0 音频文件、10 尺寸浅色 `app.ico`）；隔离全新安装、`1.2.0-rc.1 → 1.2.0-rc.2` 与 `1.1.0-rc.1 → 1.2.0-rc.2` 三路径全部 EXIT `0` 且安装态 `AskPane.exe` 逐字节一致。
+- **Windows 11 ARM64（x64 仿真）200% DPI 实机回环验收**：完整覆盖冷启动动画、账号登录/找回密码/2 步引导、60% 整窗均匀透明、多级项目树、三栏插件/技能/市场、Claude/Codex MCP 待审核、`@` 唤起与双注入、消息操作栏对齐、四档权限菜单与 `read_only` / `ask` / `auto_edit` 实盘行为及深色英文对照，退出后受管残留进程 `0`（含托管认证服务）。
+- **已知边界**：未签名 Pre-release 候选版可能触发 SmartScreen；物理 AMD64 真机、非 200%/混合 DPI、真实付费外部厂商 API、公网真实 GitHub 仓库联网拉取、公网 HTTPS 生产认证服务部署、第三方真实 stdio MCP 可执行程序、真实麦克风输入与 Authenticode 代码签名尚未在隔离环境中验证。
+
+---
+
 ## [v1.2.0-rc.1](https://github.com/54cbwkbvm8-cloud/AskPane/releases/tag/v1.2.0-rc.1) · 2026-12-24
 
 本次预发布版本将 AskPane 全面升级为**多模型、跨对话记忆、可扩展工作区与受控代理**的 Windows 原生桌面 AI 助手：原 `v1.1.0-rc.4` 的 7 项预览能力（多厂商多模型、项目、插件、定时、扩展与 stdio MCP、本地电脑审批代理、云端电脑 BYO 协议）已全部接入真实后端并完成 Windows 11 200% DPI 实机闭环验收；同时完整涵盖自 `v1.1.0-rc.1` 以来关于浅色默认图标、原创静音 `.NET 10` 桌宠、统一聊天模式、低 Token 跨对话记忆与双语实时切换的全部公开里程碑。
