@@ -3,6 +3,7 @@ import { lazy, memo, Suspense, useLayoutEffect, useRef, type FormEvent, type Rea
 import { useI18n } from '../design/i18n'
 import { officialProviders, providerForKnownModel, type ProviderModelOption } from '../design/providers'
 import type { AiProvider, ProviderCredentials, ThinkingEffort } from '../desktop/api'
+import type { AgentPermission } from '../state/agent'
 import type { Message } from '../state/conversation'
 import { Avatar, Button, IconButton, Textarea } from './ui/controls'
 import { LoadingIndicator } from './ui/status'
@@ -153,6 +154,9 @@ type ComposerProps = {
   children?: ReactNode
   composerMode?: ComposerMode
   onComposerModeChange?: (mode: ComposerMode) => void
+  localPermission?: AgentPermission
+  cloudPermission?: AgentPermission
+  onPermissionSelect?: (mode: 'local_computer' | 'cloud_computer', permission: AgentPermission) => void
   selectedModel?: string
   activeModel?: string
   activeProvider?: AiProvider
@@ -172,7 +176,7 @@ function PendingTool({ label, icon }: { label: string; icon: IconName }) {
 }
 
 export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children,
-  composerMode = 'chat', onComposerModeChange, selectedModel, activeModel, activeProvider = 'deepseek', credentials, compatibleOrigin, modelPending = false, onModelSelect, onManageModels,
+  composerMode = 'chat', onComposerModeChange, localPermission = 'ask', cloudPermission = 'ask', onPermissionSelect, selectedModel, activeModel, activeProvider = 'deepseek', credentials, compatibleOrigin, modelPending = false, onModelSelect, onManageModels,
   thinkingEffort = 'off', thinkingPending = false, thinkingSupported = true, onThinkingChange }: ComposerProps) {
   const { t, isEn } = useI18n()
   const form = useRef<HTMLFormElement>(null)
@@ -203,7 +207,19 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
     { value: 'local_computer', label: t('mode.localComputer'), description: t('mode.localComputerDesc'), icon: 'laptop' },
     { value: 'cloud_computer', label: t('mode.cloudComputer'), description: t('mode.cloudComputerDesc'), icon: 'cloud' },
   ]
+  const permissionChoices: { value: AgentPermission; label: string; shortLabel: string; description: string }[] = [
+    { value: 'read_only', label: t('perm.read_only'), shortLabel: t('perm.read_only.short'), description: t('perm.read_only.desc') },
+    { value: 'ask', label: t('perm.ask'), shortLabel: t('perm.ask.short'), description: t('perm.ask.desc') },
+    { value: 'auto_edit', label: t('perm.auto_edit'), shortLabel: t('perm.auto_edit.short'), description: t('perm.auto_edit.desc') },
+    { value: 'full_allow', label: t('perm.full_allow'), shortLabel: t('perm.full_allow.short'), description: t('perm.full_allow.desc') },
+  ]
+  const shortPermLabel = (perm: AgentPermission) => permissionChoices.find(item => item.value === perm)?.shortLabel ?? perm
   const currentModeChoice = modeChoices.find(item => item.value === composerMode) ?? modeChoices[0]
+  const modeButtonLabel = composerMode === 'local_computer'
+    ? `${currentModeChoice.label} · ${shortPermLabel(localPermission)}`
+    : composerMode === 'cloud_computer'
+      ? `${currentModeChoice.label} · ${shortPermLabel(cloudPermission)}`
+      : currentModeChoice.label
 
   const providerGroups = buildProviderGroups(activeProvider, activeModel, compatibleOrigin)
   const displayModel = selectedModel || activeModel || 'deepseek-flash'
@@ -241,27 +257,61 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
         <div className="composer-selectors">
           <RadixMenu.Root>
             <RadixMenu.Trigger asChild>
-              <Button type="button" variant="ghost" className="composer-select composer-mode-btn" aria-label={t('mode.buttonAria')} disabled={busy} title={currentModeChoice.label}>
-                <span>{currentModeChoice.label}</span>
+              <Button type="button" variant="ghost" className="composer-select composer-mode-btn" aria-label={t('mode.buttonAria')} disabled={busy} title={modeButtonLabel}>
+                <span>{modeButtonLabel}</span>
                 <Icon name="down" />
               </Button>
             </RadixMenu.Trigger>
             <RadixMenu.Portal>
               <RadixMenu.Content className="ui-popover composer-menu" side="top" align="start" sideOffset={8} collisionPadding={12}>
                 <RadixMenu.Label className="composer-menu-label">{t('mode.menuLabel')}</RadixMenu.Label>
-                <RadixMenu.RadioGroup value={composerMode} onValueChange={value => {
-                  if (value === 'chat' || value === 'local_computer' || value === 'cloud_computer') onComposerModeChange?.(value)
-                }}>
-                  {modeChoices.map(choice => <RadixMenu.RadioItem key={choice.value} value={choice.value} className="ui-menu-item composer-menu-item">
-                    <span className="composer-item-copy">
-                      <span className="composer-item-title">
-                        <strong>{choice.label}</strong>
+                <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => onComposerModeChange?.('chat')}>
+                  <span className="composer-item-copy">
+                    <span className="composer-item-title"><strong>{modeChoices[0].label}</strong></span>
+                    <small>{modeChoices[0].description}</small>
+                  </span>
+                  <span className="composer-item-check" aria-hidden="true">{composerMode === 'chat' && <Icon name="check" />}</span>
+                </RadixMenu.Item>
+                {(['local_computer', 'cloud_computer'] as const).map(agentMode => {
+                  const choice = modeChoices.find(item => item.value === agentMode)!
+                  const currentPerm = agentMode === 'local_computer' ? localPermission : cloudPermission
+                  const active = composerMode === agentMode
+                  return <RadixMenu.Sub key={agentMode}>
+                    <RadixMenu.SubTrigger className="ui-menu-item composer-menu-item composer-submenu-trigger"
+                      onClick={() => onComposerModeChange?.(agentMode)}>
+                      <span className="composer-item-copy">
+                        <span className="composer-item-title">
+                          <strong>{choice.label}</strong>
+                          <span className="composer-preview-pill">{shortPermLabel(currentPerm)}</span>
+                        </span>
+                        <small>{choice.description}</small>
                       </span>
-                      <small>{choice.description}</small>
-                    </span>
-                    <span className="composer-item-check" aria-hidden="true">{composerMode === choice.value && <Icon name="check" />}</span>
-                  </RadixMenu.RadioItem>)}
-                </RadixMenu.RadioGroup>
+                      <span className="composer-submenu-tail" aria-hidden="true">
+                        {active && <Icon name="check" />}
+                        <Icon name="chevron" />
+                      </span>
+                    </RadixMenu.SubTrigger>
+                    <RadixMenu.Portal>
+                      <RadixMenu.SubContent className="ui-popover composer-menu composer-submenu" sideOffset={6} alignOffset={-4} collisionPadding={12}>
+                        <RadixMenu.Label className="composer-menu-label">{choice.label}</RadixMenu.Label>
+                        <RadixMenu.RadioGroup value={currentPerm}>
+                          {permissionChoices.map(perm => <RadixMenu.RadioItem key={perm.value} value={perm.value}
+                            className="ui-menu-item composer-menu-item"
+                            onSelect={() => {
+                              if (onPermissionSelect) onPermissionSelect(agentMode, perm.value)
+                              else onComposerModeChange?.(agentMode)
+                            }}>
+                            <span className="composer-item-copy">
+                              <span className="composer-item-title"><strong>{perm.label}</strong></span>
+                              <small>{perm.description}</small>
+                            </span>
+                            <span className="composer-item-check" aria-hidden="true">{active && currentPerm === perm.value && <Icon name="check" />}</span>
+                          </RadixMenu.RadioItem>)}
+                        </RadixMenu.RadioGroup>
+                      </RadixMenu.SubContent>
+                    </RadixMenu.Portal>
+                  </RadixMenu.Sub>
+                })}
                 <p className="composer-preview-note" data-active={composerMode !== 'chat' || undefined}>{t('mode.previewFooter')}</p>
               </RadixMenu.Content>
             </RadixMenu.Portal>

@@ -33,8 +33,40 @@ export type PendingApproval = {
   detail: string
 }
 
+export type AgentPermission = 'read_only' | 'ask' | 'auto_edit' | 'full_allow'
+
+const AGENT_PERM_KEY = 'askpane.agent.permission.v1'
+
+export function readSavedAgentPermissions(): { local: AgentPermission; cloud: AgentPermission } {
+  const valid = (v: unknown): v is AgentPermission =>
+    v === 'read_only' || v === 'ask' || v === 'auto_edit' || v === 'full_allow'
+  try {
+    const raw = globalThis.localStorage?.getItem(AGENT_PERM_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { local?: unknown; cloud?: unknown }
+      return {
+        local: valid(parsed.local) ? parsed.local : 'ask',
+        cloud: valid(parsed.cloud) ? parsed.cloud : 'ask',
+      }
+    }
+  } catch { /* ignore */ }
+  return { local: 'ask', cloud: 'ask' }
+}
+
+export function saveAgentPermissions(local: AgentPermission, cloud: AgentPermission): void {
+  try {
+    globalThis.localStorage?.setItem(AGENT_PERM_KEY, JSON.stringify({ local, cloud }))
+  } catch { /* ignore */ }
+}
+
 export async function runLocalComputer(
-  request: { prompt: string; history: HistoryItem[]; project_id?: string | null; root_dir?: string | null },
+  request: {
+    prompt: string
+    history: HistoryItem[]
+    project_id?: string | null
+    root_dir?: string | null
+    permission?: AgentPermission
+  },
   onEvent: (ev: AgentEvent) => void,
 ): Promise<void> {
   if (!native) {
@@ -111,7 +143,7 @@ export type CloudReply =
 
 export type CloudRunRequest =
   | { kind: 'command'; session_id?: string | null; command: string; args: string[]; file_name?: string | null; file_content?: string | null }
-  | { kind: 'agent'; prompt: string; session_id?: string | null; history: HistoryItem[]; project_id?: string | null }
+  | { kind: 'agent'; prompt: string; session_id?: string | null; history: HistoryItem[]; project_id?: string | null; permission?: AgentPermission }
 
 export type CloudEvent =
   | { kind: 'log'; stream: string; text: string }

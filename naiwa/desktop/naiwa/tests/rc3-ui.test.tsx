@@ -121,9 +121,10 @@ it('opens composer mode, multi-model, and thinking menus upward, supports previe
   const modeTrigger = screen.getByRole('button', { name: '切换工作模式' })
   expect(modeTrigger.textContent).toContain('聊天模式')
   fireEvent.pointerDown(modeTrigger, { button: 0, ctrlKey: false })
-  const localOption = await screen.findByRole('menuitemradio', { name: /本地电脑/ })
+  const localOption = await screen.findByRole('menuitem', { name: /本地电脑/ })
   fireEvent.click(localOption)
   expect(onComposerModeChange).toHaveBeenCalledWith('local_computer')
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: /每次询问/ }))
 
   const modelTrigger = screen.getByRole('button', { name: '切换模型' })
   expect(modelTrigger.textContent).toContain('deepseek-flash')

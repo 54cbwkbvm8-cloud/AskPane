@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Icon } from './icons'
 import { Badge, Button, Input } from './ui/controls'
 import { useI18n } from '../design/i18n'
-import type { AgentStepItem, CloudArtifactInfo, CloudSnapshot, PendingApproval } from '../state/agent'
+import type { AgentPermission, AgentStepItem, CloudArtifactInfo, CloudSnapshot, PendingApproval } from '../state/agent'
 
 export function LocalAgentPanel({
   authorizedRoot,
+  permission = 'ask',
   steps,
   pendingApproval,
   running,
@@ -14,6 +15,7 @@ export function LocalAgentPanel({
   onOpenExtensions,
 }: {
   authorizedRoot: string | null
+  permission?: AgentPermission
   steps: AgentStepItem[]
   pendingApproval: PendingApproval | null
   running: boolean
@@ -23,12 +25,15 @@ export function LocalAgentPanel({
 }) {
   const { t, isEn } = useI18n()
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const permBadge = t(`perm.${permission}.short` as const)
 
   return <div className="agent-panel column">
     <div className="agent-scope-bar" role="status">
       <Icon name="laptop" />
       <span>
         <strong>{t('mode.localComputer')}</strong>
+        {' '}
+        <Badge>{permBadge}</Badge>
         {' · '}
         {authorizedRoot
           ? `${isEn ? 'Workspace' : '授权目录'}: ${authorizedRoot}`
@@ -80,6 +85,7 @@ export function LocalAgentPanel({
 
 export function CloudAgentPanel({
   snapshot,
+  permission = 'ask',
   running,
   logs,
   sessionId,
@@ -90,6 +96,7 @@ export function CloudAgentPanel({
   onDownloadArtifact,
 }: {
   snapshot: CloudSnapshot
+  permission?: AgentPermission
   running: boolean
   logs: string[]
   sessionId: string | null
@@ -102,6 +109,7 @@ export function CloudAgentPanel({
   const { t, isEn } = useI18n()
   const [quickCmd, setQuickCmd] = useState('')
   const configured = Boolean(snapshot.config.endpoint) && snapshot.token_configured
+  const permBadge = t(`perm.${permission}.short` as const)
 
   if (!configured) {
     return <div className="agent-panel column">
@@ -131,6 +139,8 @@ export function CloudAgentPanel({
       <Icon name="cloud" />
       <span>
         <strong>{t('mode.cloudComputer')}</strong>
+        {' '}
+        <Badge>{permBadge}</Badge>
         {' · '}
         <code>{snapshot.config.endpoint}</code>
         {snapshot.config.last_health && ` (${snapshot.config.last_health.runtime})`}

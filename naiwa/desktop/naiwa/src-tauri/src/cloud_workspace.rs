@@ -122,6 +122,8 @@ pub enum CloudRunRequest {
         history: Vec<crate::ai_sidecar::Message>,
         #[serde(default)]
         project_id: Option<String>,
+        #[serde(default)]
+        permission: crate::local_computer::AgentPermission,
     },
 }
 
@@ -534,7 +536,16 @@ pub async fn cloud_workspace_run(
             mut session_id,
             history,
             project_id,
+            permission,
         } => {
+            if permission == crate::local_computer::AgentPermission::ReadOnly {
+                let _ = channel.send(CloudEvent::Completed {
+                    final_text: "当前云端电脑权限为「仅规划 / 只读」，已拦截远端命令执行。请切换为「每次询问」「自动编辑」或「完全允许」后再执行远端沙箱任务。".into(),
+                    session_id,
+                    artifacts: Vec::new(),
+                });
+                return Ok(());
+            }
             let tools = vec![json!({
                 "type": "function",
                 "function": {

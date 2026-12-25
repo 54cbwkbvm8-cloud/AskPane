@@ -115,6 +115,55 @@ impl LocalComputerStore {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPermission {
+    ReadOnly,
+    #[default]
+    Ask,
+    AutoEdit,
+    FullAllow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToolActionKind {
+    ReadOnly,
+    FileWrite,
+    FileDelete,
+    Command,
+    McpWrite,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PermissionDecision {
+    AllowAuto,
+    RequireApproval,
+    DenyReadOnly,
+}
+
+pub fn evaluate_permission(
+    permission: AgentPermission,
+    action: ToolActionKind,
+) -> PermissionDecision {
+    match action {
+        ToolActionKind::ReadOnly => PermissionDecision::AllowAuto,
+        ToolActionKind::FileWrite => match permission {
+            AgentPermission::ReadOnly => PermissionDecision::DenyReadOnly,
+            AgentPermission::Ask => PermissionDecision::RequireApproval,
+            AgentPermission::AutoEdit | AgentPermission::FullAllow => PermissionDecision::AllowAuto,
+        },
+        ToolActionKind::FileDelete | ToolActionKind::Command | ToolActionKind::McpWrite => {
+            match permission {
+                AgentPermission::ReadOnly => PermissionDecision::DenyReadOnly,
+                AgentPermission::Ask | AgentPermission::AutoEdit => {
+                    PermissionDecision::RequireApproval
+                }
+                AgentPermission::FullAllow => PermissionDecision::AllowAuto,
+            }
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalComputerRequest {
@@ -125,6 +174,8 @@ pub struct LocalComputerRequest {
     pub project_id: Option<String>,
     #[serde(default)]
     pub root_dir: Option<String>,
+    #[serde(default)]
+    pub permission: AgentPermission,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -558,8 +609,15 @@ pub async fn local_computer_run(
         .as_ref()
         .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_owned())
         .unwrap_or_else(|| "（未绑定工作目录，仅可进行纯问答或只读安全说明）".to_owned());
+    let permission = request.permission;
+    let perm_note = match permission {
+        AgentPermission::ReadOnly => "当前权限：仅规划 / 只读（禁止任何文件写入、删除与命令执行）。",
+        AgentPermission::Ask => "当前权限：每次询问（所有写操作、删除与命令均须人工审批）。",
+        AgentPermission::AutoEdit => "当前权限：自动编辑（授权目录内文件写入自动执行并记录 Diff，删除与命令仍需人工审批）。",
+        AgentPermission::FullAllow => "当前权限：完全允许（授权目录与安全白名单内自动执行，仍禁止越权、敏感密钥文件与危险命令）。",
+    };
     let system_prompt = format!(
-        "你正运行在 AskPane「本地电脑（Local Computer）」受控代理模式中。\n当前授权工作目录: {root_desc}\n规则:\n1. 只能通过提供的受控工具访问授权目录内的文件或信息，严禁尝试读取敏感密钥或越权目录。\n2. 任何写入、删除或命令执行都会由宿主弹出人工审批卡片；如用户拒绝，请礼貌接受并停止尝试该写操作。\n3. 保持精简、清晰、准确，在最多 {MAX_AGENT_STEPS} 步内完成任务并给出最终总结。"
+        "你正运行在 AskPane「本地电脑（Local Computer）」受控代理模式中。\n当前授权工作目录: {root_desc}\n{perm_note}\n规则:\n1. 只能通过提供的受控工具访问授权目录内的文件或信息，严禁尝试读取敏感密钥或越权目录。\n2. 严格遵守当前权限档位；如操作被权限策略拦截或被用户拒绝，请礼貌接受并停止尝试该写操作。\n3. 保持精简、清晰、准确，在最多 {MAX_AGENT_STEPS} 步内完成任务并给出最终总结。"
     );
 
     let mut messages: Vec<Value> = request
@@ -849,104 +907,151 @@ pub async fn local_computer_run(
                         .get("content")
                         .and_then(Value::as_str)
                         .unwrap_or("");
+                    let decision = evaluate_permission(permission, ToolActionKind::FileWrite);
                     let _ = channel.send(AgentEvent::StepStarted {
                         step,
                         tool: "fs_write_file".into(),
                         read_only: false,
                         target: rel.to_owned(),
-                        summary: format!("请求写入文件（等待审批）: {rel}"),
+                        summary: match decision {
+                            PermissionDecision::DenyReadOnly => {
+                                format!("仅规划/只读模式已拦截写入: {rel}")
+                            }
+                            PermissionDecision::AllowAuto => {
+                                format!("自动编辑写入文件: {rel}")
+                            }
+                            PermissionDecision::RequireApproval => {
+                                format!("请求写入文件（等待审批）: {rel}")
+                            }
+                        },
                     });
-                    match root
-                        .as_deref()
-                        .ok_or(Error::BadInput)
-                        .and_then(|r| local_tools::fs_propose_edit(r, rel, content))
-                    {
-                        Ok(proposal) => {
-                            let approval_id = format!("appr-{}-{step}", now_ms());
-                            let rx = store.register_approval(approval_id.clone())?;
-                            let _ = channel.send(AgentEvent::ApprovalRequired {
-                                approval_id: approval_id.clone(),
-                                step,
-                                action_kind: "file_write".into(),
-                                tool: "fs_write_file".into(),
-                                target: proposal.target_path.clone(),
-                                detail: proposal.diff.clone(),
-                            });
-                            let approved =
-                                match await_user_approval(&store, approval_id, rx, &mut cancel_rx)
+                    if decision == PermissionDecision::DenyReadOnly {
+                        tools_store.record_audit(
+                            &app,
+                            "filesystem",
+                            "fs_write_file",
+                            rel,
+                            false,
+                            "blocked_read_only",
+                            started.elapsed().as_millis() as u64,
+                            "blocked by read_only permission",
+                        );
+                        (
+                            "Blocked: current permission is read_only (planning mode). File writes are not allowed."
+                                .into(),
+                            "rejected",
+                        )
+                    } else {
+                        match root
+                            .as_deref()
+                            .ok_or(Error::BadInput)
+                            .and_then(|r| local_tools::fs_propose_edit(r, rel, content))
+                        {
+                            Ok(proposal) => {
+                                let approved = if decision == PermissionDecision::AllowAuto {
+                                    true
+                                } else {
+                                    let approval_id = format!("appr-{}-{step}", now_ms());
+                                    let rx = store.register_approval(approval_id.clone())?;
+                                    let _ = channel.send(AgentEvent::ApprovalRequired {
+                                        approval_id: approval_id.clone(),
+                                        step,
+                                        action_kind: "file_write".into(),
+                                        tool: "fs_write_file".into(),
+                                        target: proposal.target_path.clone(),
+                                        detail: proposal.diff.clone(),
+                                    });
+                                    match await_user_approval(
+                                        &store,
+                                        approval_id,
+                                        rx,
+                                        &mut cancel_rx,
+                                    )
                                     .await
-                                {
-                                    Ok(v) => v,
-                                    Err(_) => {
-                                        let _ = channel.send(AgentEvent::Cancelled);
-                                        return Ok(());
+                                    {
+                                        Ok(v) => v,
+                                        Err(_) => {
+                                            let _ = channel.send(AgentEvent::Cancelled);
+                                            return Ok(());
+                                        }
                                     }
                                 };
-                            if !approved {
+                                if !approved {
+                                    tools_store.record_audit(
+                                        &app,
+                                        "filesystem",
+                                        "fs_write_file",
+                                        &proposal.target_path,
+                                        false,
+                                        "denied",
+                                        started.elapsed().as_millis() as u64,
+                                        "rejected by user",
+                                    );
+                                    ("User rejected the file write request.".into(), "rejected")
+                                } else {
+                                    match local_tools::fs_apply_approved_edit(
+                                        root.as_deref().unwrap(),
+                                        rel,
+                                        content,
+                                    ) {
+                                        Ok(written) => {
+                                            let mode_tag =
+                                                if decision == PermissionDecision::AllowAuto {
+                                                    "auto"
+                                                } else {
+                                                    "approved"
+                                                };
+                                            tools_store.record_audit(
+                                                &app,
+                                                "filesystem",
+                                                "fs_write_file",
+                                                &written,
+                                                true,
+                                                "ok",
+                                                started.elapsed().as_millis() as u64,
+                                                &format!(
+                                                    "wrote {} bytes ({mode_tag})",
+                                                    content.len()
+                                                ),
+                                            );
+                                            (
+                                                format!(
+                                                    "Successfully wrote {written} ({} bytes).\n{}",
+                                                    content.len(),
+                                                    proposal.diff
+                                                ),
+                                                "ok",
+                                            )
+                                        }
+                                        Err(e) => {
+                                            tools_store.record_audit(
+                                                &app,
+                                                "filesystem",
+                                                "fs_write_file",
+                                                &proposal.target_path,
+                                                true,
+                                                "error",
+                                                started.elapsed().as_millis() as u64,
+                                                &format!("{e:?}"),
+                                            );
+                                            (format!("Write failed: {e:?}"), "error")
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
                                 tools_store.record_audit(
                                     &app,
                                     "filesystem",
                                     "fs_write_file",
-                                    &proposal.target_path,
-                                    false,
-                                    "denied",
-                                    started.elapsed().as_millis() as u64,
-                                    "rejected by user",
-                                );
-                                ("User rejected the file write request.".into(), "rejected")
-                            } else {
-                                match local_tools::fs_apply_approved_edit(
-                                    root.as_deref().unwrap(),
                                     rel,
-                                    content,
-                                ) {
-                                    Ok(written) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "filesystem",
-                                            "fs_write_file",
-                                            &written,
-                                            true,
-                                            "ok",
-                                            started.elapsed().as_millis() as u64,
-                                            &format!("wrote {} bytes", content.len()),
-                                        );
-                                        (
-                                            format!(
-                                                "Successfully wrote {written} ({} bytes).",
-                                                content.len()
-                                            ),
-                                            "ok",
-                                        )
-                                    }
-                                    Err(e) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "filesystem",
-                                            "fs_write_file",
-                                            &proposal.target_path,
-                                            true,
-                                            "error",
-                                            started.elapsed().as_millis() as u64,
-                                            &format!("{e:?}"),
-                                        );
-                                        (format!("Write failed: {e:?}"), "error")
-                                    }
-                                }
+                                    false,
+                                    "error",
+                                    started.elapsed().as_millis() as u64,
+                                    &format!("{e:?}"),
+                                );
+                                (format!("Invalid write target: {e:?}"), "error")
                             }
-                        }
-                        Err(e) => {
-                            tools_store.record_audit(
-                                &app,
-                                "filesystem",
-                                "fs_write_file",
-                                rel,
-                                false,
-                                "error",
-                                started.elapsed().as_millis() as u64,
-                                &format!("{e:?}"),
-                            );
-                            (format!("Invalid write target: {e:?}"), "error")
                         }
                     }
                 }
@@ -955,87 +1060,122 @@ pub async fn local_computer_run(
                         .get("relative_path")
                         .and_then(Value::as_str)
                         .unwrap_or("");
+                    let decision = evaluate_permission(permission, ToolActionKind::FileDelete);
                     let _ = channel.send(AgentEvent::StepStarted {
                         step,
                         tool: "fs_delete_file".into(),
                         read_only: false,
                         target: rel.to_owned(),
-                        summary: format!("请求删除文件（等待审批）: {rel}"),
+                        summary: match decision {
+                            PermissionDecision::DenyReadOnly => {
+                                format!("仅规划/只读模式已拦截删除: {rel}")
+                            }
+                            PermissionDecision::AllowAuto => format!("自动允许删除文件: {rel}"),
+                            PermissionDecision::RequireApproval => {
+                                format!("请求删除文件（等待审批）: {rel}")
+                            }
+                        },
                     });
-                    match root
-                        .as_deref()
-                        .ok_or(Error::BadInput)
-                        .and_then(|r| projects::resolve_project_file_from_root(r, rel))
-                    {
-                        Ok(canon_file) => {
-                            let target_display = canon_file
-                                .to_string_lossy()
-                                .trim_start_matches(r"\\?\")
-                                .to_owned();
-                            let approval_id = format!("appr-{}-{step}", now_ms());
-                            let rx = store.register_approval(approval_id.clone())?;
-                            let _ = channel.send(AgentEvent::ApprovalRequired {
-                                approval_id: approval_id.clone(),
-                                step,
-                                action_kind: "file_delete".into(),
-                                tool: "fs_delete_file".into(),
-                                target: target_display.clone(),
-                                detail: format!("DELETE {target_display}"),
-                            });
-                            let approved =
-                                match await_user_approval(&store, approval_id, rx, &mut cancel_rx)
+                    if decision == PermissionDecision::DenyReadOnly {
+                        tools_store.record_audit(
+                            &app,
+                            "filesystem",
+                            "fs_delete_file",
+                            rel,
+                            false,
+                            "blocked_read_only",
+                            started.elapsed().as_millis() as u64,
+                            "blocked by read_only permission",
+                        );
+                        (
+                            "Blocked: current permission is read_only. File deletion is not allowed."
+                                .into(),
+                            "rejected",
+                        )
+                    } else {
+                        match root
+                            .as_deref()
+                            .ok_or(Error::BadInput)
+                            .and_then(|r| projects::resolve_project_file_from_root(r, rel))
+                        {
+                            Ok(canon_file) => {
+                                let target_display = canon_file
+                                    .to_string_lossy()
+                                    .trim_start_matches(r"\\?\")
+                                    .to_owned();
+                                let approved = if decision == PermissionDecision::AllowAuto {
+                                    true
+                                } else {
+                                    let approval_id = format!("appr-{}-{step}", now_ms());
+                                    let rx = store.register_approval(approval_id.clone())?;
+                                    let _ = channel.send(AgentEvent::ApprovalRequired {
+                                        approval_id: approval_id.clone(),
+                                        step,
+                                        action_kind: "file_delete".into(),
+                                        tool: "fs_delete_file".into(),
+                                        target: target_display.clone(),
+                                        detail: format!("DELETE {target_display}"),
+                                    });
+                                    match await_user_approval(
+                                        &store,
+                                        approval_id,
+                                        rx,
+                                        &mut cancel_rx,
+                                    )
                                     .await
-                                {
-                                    Ok(v) => v,
-                                    Err(_) => {
-                                        let _ = channel.send(AgentEvent::Cancelled);
-                                        return Ok(());
+                                    {
+                                        Ok(v) => v,
+                                        Err(_) => {
+                                            let _ = channel.send(AgentEvent::Cancelled);
+                                            return Ok(());
+                                        }
                                     }
                                 };
-                            if !approved {
-                                tools_store.record_audit(
-                                    &app,
-                                    "filesystem",
-                                    "fs_delete_file",
-                                    &target_display,
-                                    false,
-                                    "denied",
-                                    started.elapsed().as_millis() as u64,
-                                    "rejected by user",
-                                );
-                                ("User rejected the file delete request.".into(), "rejected")
-                            } else {
-                                match std::fs::remove_file(&canon_file) {
-                                    Ok(()) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "filesystem",
-                                            "fs_delete_file",
-                                            &target_display,
-                                            true,
-                                            "ok",
-                                            started.elapsed().as_millis() as u64,
-                                            "deleted",
-                                        );
-                                        (format!("Deleted {target_display}."), "ok")
-                                    }
-                                    Err(e) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "filesystem",
-                                            "fs_delete_file",
-                                            &target_display,
-                                            true,
-                                            "error",
-                                            started.elapsed().as_millis() as u64,
-                                            &format!("{e}"),
-                                        );
-                                        (format!("Delete failed: {e}"), "error")
+                                if !approved {
+                                    tools_store.record_audit(
+                                        &app,
+                                        "filesystem",
+                                        "fs_delete_file",
+                                        &target_display,
+                                        false,
+                                        "denied",
+                                        started.elapsed().as_millis() as u64,
+                                        "rejected by user",
+                                    );
+                                    ("User rejected the file delete request.".into(), "rejected")
+                                } else {
+                                    match std::fs::remove_file(&canon_file) {
+                                        Ok(()) => {
+                                            tools_store.record_audit(
+                                                &app,
+                                                "filesystem",
+                                                "fs_delete_file",
+                                                &target_display,
+                                                true,
+                                                "ok",
+                                                started.elapsed().as_millis() as u64,
+                                                "deleted",
+                                            );
+                                            (format!("Deleted {target_display}."), "ok")
+                                        }
+                                        Err(e) => {
+                                            tools_store.record_audit(
+                                                &app,
+                                                "filesystem",
+                                                "fs_delete_file",
+                                                &target_display,
+                                                true,
+                                                "error",
+                                                started.elapsed().as_millis() as u64,
+                                                &format!("{e}"),
+                                            );
+                                            (format!("Delete failed: {e}"), "error")
+                                        }
                                     }
                                 }
                             }
+                            Err(e) => (format!("Invalid delete target: {e:?}"), "error"),
                         }
-                        Err(e) => (format!("Invalid delete target: {e:?}"), "error"),
                     }
                 }
                 "run_command" => {
@@ -1057,110 +1197,158 @@ pub async fn local_computer_run(
                     } else {
                         format!("{program} {}", args.join(" "))
                     };
+                    let decision = evaluate_permission(permission, ToolActionKind::Command);
                     let _ = channel.send(AgentEvent::StepStarted {
                         step,
                         tool: "run_command".into(),
                         read_only: false,
                         target: cmd_preview.clone(),
-                        summary: format!("请求执行命令（等待审批）: {cmd_preview}"),
+                        summary: match decision {
+                            PermissionDecision::DenyReadOnly => {
+                                format!("仅规划/只读模式已拦截命令: {cmd_preview}")
+                            }
+                            PermissionDecision::AllowAuto => {
+                                format!("完全允许执行白名单命令: {cmd_preview}")
+                            }
+                            PermissionDecision::RequireApproval => {
+                                format!("请求执行命令（等待审批）: {cmd_preview}")
+                            }
+                        },
                     });
-                    match (root.as_deref(), validate_safe_command(program, &args)) {
-                        (Some(r), Ok((clean_p, clean_a))) => {
-                            let approval_id = format!("appr-{}-{step}", now_ms());
-                            let rx = store.register_approval(approval_id.clone())?;
-                            let _ = channel.send(AgentEvent::ApprovalRequired {
-                                approval_id: approval_id.clone(),
-                                step,
-                                action_kind: "command".into(),
-                                tool: "run_command".into(),
-                                target: root_desc.clone(),
-                                detail: format!(
-                                    "cwd: {root_desc}\ncommand: {clean_p} {}",
-                                    clean_a.join(" ")
-                                ),
-                            });
-                            let approved =
-                                match await_user_approval(&store, approval_id, rx, &mut cancel_rx)
+                    if decision == PermissionDecision::DenyReadOnly {
+                        tools_store.record_audit(
+                            &app,
+                            "command",
+                            "run_command",
+                            &cmd_preview,
+                            false,
+                            "blocked_read_only",
+                            started.elapsed().as_millis() as u64,
+                            "blocked by read_only permission",
+                        );
+                        (
+                            "Blocked: current permission is read_only. Command execution is not allowed."
+                                .into(),
+                            "rejected",
+                        )
+                    } else {
+                        match (root.as_deref(), validate_safe_command(program, &args)) {
+                            (Some(r), Ok((clean_p, clean_a))) => {
+                                let approved = if decision == PermissionDecision::AllowAuto {
+                                    true
+                                } else {
+                                    let approval_id = format!("appr-{}-{step}", now_ms());
+                                    let rx = store.register_approval(approval_id.clone())?;
+                                    let _ = channel.send(AgentEvent::ApprovalRequired {
+                                        approval_id: approval_id.clone(),
+                                        step,
+                                        action_kind: "command".into(),
+                                        tool: "run_command".into(),
+                                        target: root_desc.clone(),
+                                        detail: format!(
+                                            "cwd: {root_desc}\ncommand: {clean_p} {}",
+                                            clean_a.join(" ")
+                                        ),
+                                    });
+                                    match await_user_approval(
+                                        &store,
+                                        approval_id,
+                                        rx,
+                                        &mut cancel_rx,
+                                    )
                                     .await
-                                {
-                                    Ok(v) => v,
-                                    Err(_) => {
-                                        let _ = channel.send(AgentEvent::Cancelled);
-                                        return Ok(());
+                                    {
+                                        Ok(v) => v,
+                                        Err(_) => {
+                                            let _ = channel.send(AgentEvent::Cancelled);
+                                            return Ok(());
+                                        }
                                     }
                                 };
-                            if !approved {
+                                if !approved {
+                                    tools_store.record_audit(
+                                        &app,
+                                        "command",
+                                        "run_command",
+                                        &cmd_preview,
+                                        false,
+                                        "denied",
+                                        started.elapsed().as_millis() as u64,
+                                        "rejected by user",
+                                    );
+                                    ("User rejected command execution.".into(), "rejected")
+                                } else {
+                                    match run_scoped_command(
+                                        r,
+                                        &clean_p,
+                                        &clean_a,
+                                        cancel_rx.clone(),
+                                    )
+                                    .await
+                                    {
+                                        Ok((out, exit_code, truncated, dur)) => {
+                                            tools_store.record_audit(
+                                                &app,
+                                                "command",
+                                                "run_command",
+                                                &cmd_preview,
+                                                true,
+                                                "ok",
+                                                dur,
+                                                &format!("exit={exit_code}"),
+                                            );
+                                            (
+                                                format!(
+                                                    "exit_code={exit_code}{}\n{out}",
+                                                    if truncated { " (truncated)" } else { "" }
+                                                ),
+                                                "ok",
+                                            )
+                                        }
+                                        Err(Error::Cancelled) => {
+                                            let _ = channel.send(AgentEvent::Cancelled);
+                                            return Ok(());
+                                        }
+                                        Err(e) => {
+                                            tools_store.record_audit(
+                                                &app,
+                                                "command",
+                                                "run_command",
+                                                &cmd_preview,
+                                                true,
+                                                "error",
+                                                started.elapsed().as_millis() as u64,
+                                                &format!("{e:?}"),
+                                            );
+                                            (format!("Command failed: {e:?}"), "error")
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
                                 tools_store.record_audit(
                                     &app,
                                     "command",
                                     "run_command",
                                     &cmd_preview,
                                     false,
-                                    "denied",
+                                    "error",
                                     started.elapsed().as_millis() as u64,
-                                    "rejected by user",
+                                    "blocked by allowlist or missing root",
                                 );
-                                ("User rejected command execution.".into(), "rejected")
-                            } else {
-                                match run_scoped_command(r, &clean_p, &clean_a, cancel_rx.clone())
-                                    .await
-                                {
-                                    Ok((out, exit_code, truncated, dur)) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "command",
-                                            "run_command",
-                                            &cmd_preview,
-                                            true,
-                                            "ok",
-                                            dur,
-                                            &format!("exit={exit_code}"),
-                                        );
-                                        (
-                                            format!(
-                                                "exit_code={exit_code}{}\n{out}",
-                                                if truncated { " (truncated)" } else { "" }
-                                            ),
-                                            "ok",
-                                        )
-                                    }
-                                    Err(Error::Cancelled) => {
-                                        let _ = channel.send(AgentEvent::Cancelled);
-                                        return Ok(());
-                                    }
-                                    Err(e) => {
-                                        tools_store.record_audit(
-                                            &app,
-                                            "command",
-                                            "run_command",
-                                            &cmd_preview,
-                                            true,
-                                            "error",
-                                            started.elapsed().as_millis() as u64,
-                                            &format!("{e:?}"),
-                                        );
-                                        (format!("Command failed: {e:?}"), "error")
-                                    }
-                                }
+                                ("Command rejected by safety allowlist or missing authorized workspace directory.".into(), "error")
                             }
-                        }
-                        _ => {
-                            tools_store.record_audit(
-                                &app,
-                                "command",
-                                "run_command",
-                                &cmd_preview,
-                                false,
-                                "error",
-                                started.elapsed().as_millis() as u64,
-                                "blocked by allowlist or missing root",
-                            );
-                            ("Command rejected by safety allowlist or missing authorized workspace directory.".into(), "error")
                         }
                     }
                 }
                 alias => {
                     if let Some((srv, info)) = mcp_map.get(alias) {
+                        let mcp_action = if info.read_only_hint {
+                            ToolActionKind::ReadOnly
+                        } else {
+                            ToolActionKind::McpWrite
+                        };
+                        let decision = evaluate_permission(permission, mcp_action);
                         let _ = channel.send(AgentEvent::StepStarted {
                             step,
                             tool: info.name.clone(),
@@ -1168,23 +1356,42 @@ pub async fn local_computer_run(
                             target: srv.name.clone(),
                             summary: format!("MCP ({}) · {}", srv.name, info.name),
                         });
-                        if !info.read_only_hint {
-                            let approval_id = format!("appr-{}-{step}", now_ms());
-                            let rx = store.register_approval(approval_id.clone())?;
-                            let _ = channel.send(AgentEvent::ApprovalRequired {
-                                approval_id: approval_id.clone(),
-                                step,
-                                action_kind: "mcp_write".into(),
-                                tool: info.name.clone(),
-                                target: srv.name.clone(),
-                                detail: format!(
-                                    "MCP Server: {}\nTool: {}\nArgs: {}",
-                                    srv.name,
-                                    info.name,
-                                    serde_json::to_string_pretty(&parsed_args).unwrap_or_default()
-                                ),
-                            });
-                            let approved =
+                        if decision == PermissionDecision::DenyReadOnly {
+                            tools_store.record_audit(
+                                &app,
+                                "mcp",
+                                &info.name,
+                                &srv.name,
+                                false,
+                                "blocked_read_only",
+                                started.elapsed().as_millis() as u64,
+                                "blocked by read_only permission",
+                            );
+                            (
+                                "Blocked: current permission is read_only. MCP write tools are not allowed."
+                                    .into(),
+                                "rejected",
+                            )
+                        } else {
+                            let approved = if decision == PermissionDecision::AllowAuto {
+                                true
+                            } else {
+                                let approval_id = format!("appr-{}-{step}", now_ms());
+                                let rx = store.register_approval(approval_id.clone())?;
+                                let _ = channel.send(AgentEvent::ApprovalRequired {
+                                    approval_id: approval_id.clone(),
+                                    step,
+                                    action_kind: "mcp_write".into(),
+                                    tool: info.name.clone(),
+                                    target: srv.name.clone(),
+                                    detail: format!(
+                                        "MCP Server: {}\nTool: {}\nArgs: {}",
+                                        srv.name,
+                                        info.name,
+                                        serde_json::to_string_pretty(&parsed_args)
+                                            .unwrap_or_default()
+                                    ),
+                                });
                                 match await_user_approval(&store, approval_id, rx, &mut cancel_rx)
                                     .await
                                 {
@@ -1193,7 +1400,8 @@ pub async fn local_computer_run(
                                         let _ = channel.send(AgentEvent::Cancelled);
                                         return Ok(());
                                     }
-                                };
+                                }
+                            };
                             if !approved {
                                 tools_store.record_audit(
                                     &app,
@@ -1217,7 +1425,11 @@ pub async fn local_computer_run(
                                             true,
                                             "ok",
                                             dur,
-                                            "mcp call ok",
+                                            if info.read_only_hint {
+                                                "mcp read-only call ok"
+                                            } else {
+                                                "mcp call ok"
+                                            },
                                         );
                                         (text, "ok")
                                     }
@@ -1234,35 +1446,6 @@ pub async fn local_computer_run(
                                         );
                                         (format!("MCP error: {e:?}"), "error")
                                     }
-                                }
-                            }
-                        } else {
-                            match mcp::call_server_tool(srv, &info.name, parsed_args).await {
-                                Ok((text, dur)) => {
-                                    tools_store.record_audit(
-                                        &app,
-                                        "mcp",
-                                        &info.name,
-                                        &srv.name,
-                                        true,
-                                        "ok",
-                                        dur,
-                                        "mcp read-only call ok",
-                                    );
-                                    (text, "ok")
-                                }
-                                Err(e) => {
-                                    tools_store.record_audit(
-                                        &app,
-                                        "mcp",
-                                        &info.name,
-                                        &srv.name,
-                                        true,
-                                        "error",
-                                        started.elapsed().as_millis() as u64,
-                                        &format!("{e:?}"),
-                                    );
-                                    (format!("MCP error: {e:?}"), "error")
                                 }
                             }
                         }
@@ -1351,5 +1534,38 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn four_tier_permission_matrix_enforces_claude_codex_boundaries() {
+        use AgentPermission::*;
+        use PermissionDecision::*;
+        use ToolActionKind::*;
+
+        // ReadOnly: only read-only allowed, everything else denied
+        assert_eq!(evaluate_permission(ReadOnly, ToolActionKind::ReadOnly), AllowAuto);
+        assert_eq!(evaluate_permission(ReadOnly, FileWrite), DenyReadOnly);
+        assert_eq!(evaluate_permission(ReadOnly, FileDelete), DenyReadOnly);
+        assert_eq!(evaluate_permission(ReadOnly, Command), DenyReadOnly);
+        assert_eq!(evaluate_permission(ReadOnly, McpWrite), DenyReadOnly);
+
+        // Ask (default): every mutation/command requires explicit approval
+        assert_eq!(evaluate_permission(Ask, ToolActionKind::ReadOnly), AllowAuto);
+        assert_eq!(evaluate_permission(Ask, FileWrite), RequireApproval);
+        assert_eq!(evaluate_permission(Ask, FileDelete), RequireApproval);
+        assert_eq!(evaluate_permission(Ask, Command), RequireApproval);
+        assert_eq!(evaluate_permission(Ask, McpWrite), RequireApproval);
+
+        // AutoEdit: file writes auto-apply; delete/command/MCP write still ask
+        assert_eq!(evaluate_permission(AutoEdit, FileWrite), AllowAuto);
+        assert_eq!(evaluate_permission(AutoEdit, FileDelete), RequireApproval);
+        assert_eq!(evaluate_permission(AutoEdit, Command), RequireApproval);
+        assert_eq!(evaluate_permission(AutoEdit, McpWrite), RequireApproval);
+
+        // FullAllow: auto-approves within whitelist & safety guardrails
+        assert_eq!(evaluate_permission(FullAllow, FileWrite), AllowAuto);
+        assert_eq!(evaluate_permission(FullAllow, FileDelete), AllowAuto);
+        assert_eq!(evaluate_permission(FullAllow, Command), AllowAuto);
+        assert_eq!(evaluate_permission(FullAllow, McpWrite), AllowAuto);
     }
 }

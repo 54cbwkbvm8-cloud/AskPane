@@ -37,8 +37,11 @@ import {
   decideLocalApproval,
   emptyCloudSnapshot,
   manageCloudWorkspace,
+  readSavedAgentPermissions,
   runCloudWorkspace,
   runLocalComputer,
+  saveAgentPermissions,
+  type AgentPermission,
   type AgentStepItem,
   type CloudArtifactInfo,
   type CloudSnapshot,
@@ -181,6 +184,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const statusRevision = useRef<symbol | null>(null)
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
   const [composerMode, setComposerMode] = useState<ComposerMode>('chat')
+  const [agentPerms, setAgentPerms] = useState(readSavedAgentPermissions)
+  const [pendingFullAllow, setPendingFullAllow] = useState<'local_computer' | 'cloud_computer' | null>(null)
   const [localProvider, setLocalProvider] = useState<AiProvider>('deepseek')
   const [localModel, setLocalModel] = useState('deepseek-flash')
   const [modelPending, setModelPending] = useState(false)
@@ -668,6 +673,19 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     requestAnimationFrame(() => editor.current?.focus())
   }
 
+  const selectAgentPermission = useCallback((targetMode: 'local_computer' | 'cloud_computer', nextPerm: AgentPermission) => {
+    const current = targetMode === 'local_computer' ? agentPerms.local : agentPerms.cloud
+    if (nextPerm === 'full_allow' && current !== 'full_allow') {
+      setPendingFullAllow(targetMode)
+      return
+    }
+    const nextLocal = targetMode === 'local_computer' ? nextPerm : agentPerms.local
+    const nextCloud = targetMode === 'cloud_computer' ? nextPerm : agentPerms.cloud
+    setAgentPerms({ local: nextLocal, cloud: nextCloud })
+    saveAgentPermissions(nextLocal, nextCloud)
+    setComposerMode(targetMode)
+  }, [agentPerms])
+
   function submitLocalAgent(prompt: string) {
     setLocalRunning(true)
     setLocalSteps([])
@@ -681,6 +699,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
         history: contextFor(messages),
         project_id: activeProject?.id ?? null,
         root_dir: activeProject?.directory ?? extSnapshot.config.allowed_roots[0] ?? null,
+        permission: agentPerms.local,
       },
       ev => {
         switch (ev.kind) {
@@ -769,7 +788,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     setDraft('')
     let streamed = ''
     void runCloudWorkspace(
-      { kind: 'agent', prompt, session_id: cloudSessionId, history: contextFor(messages), project_id: activeProject?.id ?? null },
+      { kind: 'agent', prompt, session_id: cloudSessionId, history: contextFor(messages), project_id: activeProject?.id ?? null, permission: agentPerms.cloud },
       ev => {
         if (ev.kind === 'log') setCloudLogs(prev => [...prev, ev.text])
         else if (ev.kind === 'task_finished') {
@@ -940,9 +959,9 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const topic = chat.activeSession?.title === '新对话' || !chat.activeSession?.title
     ? t('title.currentChat') : chat.activeSession.title
   const activeModeLabel = composerMode === 'local_computer'
-    ? t('mode.localComputer')
+    ? `${t('mode.localComputer')} · ${t(`perm.${agentPerms.local}.short` as const)}`
     : composerMode === 'cloud_computer'
-      ? t('mode.cloudComputer')
+      ? `${t('mode.cloudComputer')} · ${t(`perm.${agentPerms.cloud}.short` as const)}`
       : t('mode.chat')
   const anyBusy = busy || localRunning || cloudRunning
   const authorizedRoot = activeProject?.directory ?? extSnapshot.config.allowed_roots[0] ?? null
@@ -1142,6 +1161,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                   </div></div>}
                   {composerMode === 'local_computer' && <LocalAgentPanel
                     authorizedRoot={authorizedRoot}
+                    permission={agentPerms.local}
                     steps={localSteps}
                     pendingApproval={pendingApproval}
                     running={localRunning}
@@ -1157,6 +1177,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     onOpenExtensions={() => navigate('extensions')} />}
                   {composerMode === 'cloud_computer' && <CloudAgentPanel
                     snapshot={cloudSnapshot}
+                    permission={agentPerms.cloud}
                     running={cloudRunning}
                     logs={cloudLogs}
                     sessionId={cloudSessionId}
@@ -1187,6 +1208,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     chat.stop()
                   }} editor={editor}
                     composerMode={composerMode} onComposerModeChange={setComposerMode}
+                    localPermission={agentPerms.local} cloudPermission={agentPerms.cloud} onPermissionSelect={selectAgentPermission}
                     selectedModel={displayedModel} activeModel={activeModel} activeProvider={activeProvider}
                     credentials={aiStatus?.credentials} compatibleOrigin={aiStatus?.compatible_origin}
                     modelPending={modelPending} onModelSelect={selectComposerModel}
@@ -1250,6 +1272,21 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
           </AnimatePresence>
         </main>
       </div>}
+      {pendingFullAllow && <Dialog open title={t('perm.fullAllowTitle')} description={t('perm.fullAllowDesc')}
+        onOpenChange={open => { if (!open) setPendingFullAllow(null) }}
+        actions={<>
+          <Button onClick={() => setPendingFullAllow(null)}>{t('common.cancel')}</Button>
+          <Button variant="primary" onClick={() => {
+            const target = pendingFullAllow
+            const nextLocal: AgentPermission = target === 'local_computer' ? 'full_allow' : agentPerms.local
+            const nextCloud: AgentPermission = target === 'cloud_computer' ? 'full_allow' : agentPerms.cloud
+            setAgentPerms({ local: nextLocal, cloud: nextCloud })
+            saveAgentPermissions(nextLocal, nextCloud)
+            setComposerMode(target)
+            setPendingFullAllow(null)
+          }}>{t('perm.fullAllowConfirm')}</Button>
+        </>}>
+      </Dialog>}
       {sidebarEditProject && <Dialog open title={t('projects.editTitle')} description={t('projects.modalDesc')}
         onOpenChange={open => { if (!open) setSidebarEditProject(null) }}
         actions={<><Button onClick={() => setSidebarEditProject(null)}>{t('common.cancel')}</Button>
