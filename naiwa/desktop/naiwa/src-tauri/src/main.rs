@@ -3,6 +3,7 @@
 mod ai_sidecar;
 #[cfg(windows)]
 mod attachments;
+mod auth;
 #[cfg(windows)]
 mod avatar;
 #[cfg(windows)]
@@ -85,10 +86,17 @@ async fn ai_start(
     let app_for_memory = app.clone();
     let (memory_block, project_instruction) = tauri::async_runtime::spawn_blocking(move || {
         let mem = memory::recall_for_query(&app_for_memory, &query);
+        let pref = auth::preference_instruction(&app_for_memory);
         let proj = project_id
             .as_deref()
             .and_then(|pid| projects::instruction_for(&app_for_memory, pid));
-        (mem, proj)
+        let combined = match (pref, proj) {
+            (Some(p), Some(i)) => Some(format!("{p}\n\n{i}")),
+            (Some(p), None) => Some(p),
+            (None, Some(i)) => Some(i),
+            (None, None) => None,
+        };
+        (mem, combined)
     })
     .await
     .unwrap_or((None, None));
@@ -184,6 +192,7 @@ fn exit_application(app: &tauri::AppHandle) {
         })
         .await;
         app.state::<pet::Pet>().stop().await;
+        app.state::<auth::AuthStore>().shutdown().await;
         app.state::<browser::Browser>().shutdown().await;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.destroy();
@@ -204,6 +213,7 @@ fn main() {
         .manage(mcp::McpStore::default())
         .manage(local_computer::LocalComputerStore::default())
         .manage(cloud_workspace::CloudWorkspaceStore::default())
+        .manage(auth::AuthStore::default())
         .manage(ui_preferences::UiPreferences::default());
     #[cfg(windows)]
     let builder = builder
@@ -242,6 +252,7 @@ fn main() {
             cloud_workspace::cloud_workspace_manage,
             cloud_workspace::cloud_workspace_run,
             cloud_workspace::cloud_workspace_cancel,
+            auth::auth_manage,
             ui_preferences::appearance_preferences,
             avatar::profile_avatar,
             avatar::personal::chat_personalization,
@@ -277,6 +288,7 @@ fn main() {
         cloud_workspace::cloud_workspace_manage,
         cloud_workspace::cloud_workspace_run,
         cloud_workspace::cloud_workspace_cancel,
+        auth::auth_manage,
         ui_preferences::appearance_preferences
     ]);
 

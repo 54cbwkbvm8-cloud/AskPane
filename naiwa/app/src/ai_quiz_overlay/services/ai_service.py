@@ -25,6 +25,7 @@ from .providers import (
     provider_supports_vision,
 )
 
+from .auth_client import AuthClientError, AuthSessionCredential, auth_request
 from .cloud_workspace import (
     CloudCredential,
     CloudWorkspaceError,
@@ -41,7 +42,7 @@ VERSION = 2
 FRAME_LIMIT = 256 * 1024
 TEXT_LIMIT = 2000
 MEMORY_LIMIT = 800
-PROJECT_INSTRUCTION_LIMIT = 1500
+PROJECT_INSTRUCTION_LIMIT = 2048
 PLUGIN_CONTEXT_LIMIT = 16 * 1024
 HISTORY_LIMIT = 48 * 1024
 ANSWER_LIMIT = 512 * 1024
@@ -254,6 +255,8 @@ class AIService:
             self._handle_cloud_health(reply, request_id, frame["endpoint"])
         elif kind == "cloud_exec" and _text(frame.get("endpoint"), 260) and _text(frame.get("command"), 128):
             self._handle_cloud_exec(source, reply, frame)
+        elif kind == "auth_call" and isinstance(frame.get("payload"), dict):
+            self._handle_auth_call(reply, request_id, frame["payload"])
         elif (kind == "cloud_download" and _text(frame.get("endpoint"), 260)
               and _text(frame.get("sessionId"), 128) and _text(frame.get("artifactName"), 256)
               and _text(frame.get("destPath"), 4096)):
@@ -493,6 +496,92 @@ class AIService:
     def _cloud_credential(self, endpoint: str) -> CloudCredential:
         root = self.settings.path.parent if self.settings is not None else get_config_path().parent
         return CloudCredential(root, endpoint)
+
+    def _auth_credential(self, origin: str) -> AuthSessionCredential:
+        root = self.settings.path.parent if self.settings is not None else get_config_path().parent
+        return AuthSessionCredential(root, origin)
+
+    def _handle_auth_call(self, reply: Callable, request_id: int, payload: dict) -> None:
+        op = payload.get("op")
+        origin = payload.get("origin")
+        if not isinstance(op, str) or not isinstance(origin, str):
+            reply("rejected", id=request_id, code="bad_input")
+            return
+        try:
+            cred = self._auth_credential(origin)
+            if op == "health":
+                data = auth_request(origin, "GET", "/api/v1/health")
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "register":
+                data = auth_request(origin, "POST", "/api/v1/auth/register", body={
+                    "account": payload.get("account"),
+                    "nickname": payload.get("nickname"),
+                    "password": payload.get("password"),
+                    "recovery_phrase": payload.get("recovery_phrase"),
+                })
+                tok = data.pop("token", None)
+                if isinstance(tok, str) and tok:
+                    cred.save(tok)
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "login":
+                data = auth_request(origin, "POST", "/api/v1/auth/login", body={
+                    "account": payload.get("account"),
+                    "password": payload.get("password"),
+                })
+                tok = data.pop("token", None)
+                if isinstance(tok, str) and tok:
+                    cred.save(tok)
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "forgot_password":
+                data = auth_request(origin, "POST", "/api/v1/auth/forgot-password", body={
+                    "account": payload.get("account"),
+                })
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "reset_password":
+                data = auth_request(origin, "POST", "/api/v1/auth/reset-password", body={
+                    "account": payload.get("account"),
+                    "reset_code": payload.get("reset_code"),
+                    "recovery_phrase": payload.get("recovery_phrase"),
+                    "new_password": payload.get("new_password"),
+                })
+                try:
+                    cred.delete()
+                except Exception:
+                    pass
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "me":
+                tok = cred.load()
+                if not tok:
+                    reply("auth_err", id=request_id, data={"code": "unauthorized", "message": "未保存会话令牌。"})
+                    return
+                data = auth_request(origin, "GET", "/api/v1/auth/me", token=tok)
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "update_profile":
+                tok = cred.load()
+                if not tok:
+                    reply("auth_err", id=request_id, data={"code": "unauthorized", "message": "未保存会话令牌。"})
+                    return
+                body = {k: payload[k] for k in ("nickname", "role", "tone", "depth", "onboarding_completed") if k in payload}
+                data = auth_request(origin, "PATCH", "/api/v1/profile", body=body, token=tok)
+                reply("auth_ok", id=request_id, data=data)
+            elif op == "logout":
+                tok = cred.load()
+                if tok:
+                    try:
+                        auth_request(origin, "POST", "/api/v1/auth/logout", token=tok)
+                    except AuthClientError:
+                        pass
+                try:
+                    cred.delete()
+                except Exception:
+                    pass
+                reply("auth_ok", id=request_id, data={"ok": True})
+            else:
+                reply("rejected", id=request_id, code="bad_input")
+        except AuthClientError as exc:
+            reply("auth_err", id=request_id, data={"code": exc.code, "message": exc.user_message or exc.code})
+        except (CredentialError, UnsupportedPlatformError, ValueError, OSError):
+            reply("auth_err", id=request_id, data={"code": "credential_error", "message": "本机 DPAPI 会话凭据读写失败。"})
 
     def _handle_cloud_save_token(self, reply: Callable, request_id: int, endpoint: str, token: str) -> None:
         if not _valid_key(token):

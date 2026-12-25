@@ -63,6 +63,9 @@ import {
   type ScheduleSnapshot,
 } from '../state/workspace'
 import { buildWelcomeGreeting, pickWelcomePrompts, rememberPromptIds } from '../state/welcome'
+import { emptyAuthSnapshot, manageAuth, type AuthSnapshot } from '../state/auth'
+import { SplashScreen } from '../components/splash'
+import { LoginScreen, OnboardingScreen } from '../components/auth-onboarding'
 
 const nativeWindow = native ? getCurrentWindow() : null
 const galleryEnabled = import.meta.env.DEV || import.meta.env.VITE_M3_PREVIEW === '1'
@@ -156,6 +159,10 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
   const [sidebarEditProject, setSidebarEditProject] = useState<{ id: string; name: string; summary: string; directory: string | null; instruction: string } | null>(null)
   const [welcomeNonce, setWelcomeNonce] = useState(0)
+  const [splashActive, setSplashActive] = useState(() => native)
+  const [authReady, setAuthReady] = useState(() => !native)
+  const [authSnapshot, setAuthSnapshot] = useState<AuthSnapshot>(() => emptyAuthSnapshot(!native))
+  const [replayingOnboarding, setReplayingOnboarding] = useState(false)
   const [projectFilePicker, setProjectFilePicker] = useState<ProjectFileEntry[] | null>(null)
   const [activePluginContext, setActivePluginContext] = useState<ActivePluginContext | null>(null)
   const [chatPluginTool, setChatPluginTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
@@ -232,6 +239,11 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     void manageCloudWorkspace({ kind: 'read' }).then(reply => {
       if (active && reply.kind === 'snapshot') setCloudSnapshot(reply.snapshot)
     }).catch(() => undefined)
+    void manageAuth({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setAuthSnapshot(reply.snapshot)
+    }).catch(() => undefined).finally(() => {
+      if (active) setAuthReady(true)
+    })
     return () => { active = false }
   }, [])
 
@@ -943,16 +955,18 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const effectiveThinking: ThinkingEffort = thinkingSupported ? (aiStatus?.thinking_effort ?? localThinking) : 'off'
   const dark = mode === 'dark'
   const window = nativeWindow
-  const welcomeGreeting = buildWelcomeGreeting(locale, null)
+  const userName = authSnapshot.profile.nickname.trim() || null
+  const welcomeGreeting = buildWelcomeGreeting(locale, userName)
   const welcomePrompts = useMemo(() => pickWelcomePrompts({
     locale,
+    role: authSnapshot.profile.role || null,
     memoryItems: memorySnapshot.items,
     projects: projectSnapshot.projects,
     sessions: chat.sessions,
     count: 4,
     nonce: welcomeNonce,
     remember: false,
-  }), [locale, memorySnapshot.items, projectSnapshot.projects, chat.sessions, welcomeNonce])
+  }), [locale, authSnapshot.profile.role, memorySnapshot.items, projectSnapshot.projects, chat.sessions, welcomeNonce])
   useEffect(() => {
     if (page === 'chat' && messages.length === 0 && welcomePrompts.length > 0) {
       rememberPromptIds(welcomePrompts.map(item => item.id))
@@ -960,7 +974,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   }, [page, messages.length, welcomePrompts])
   const isModulePage = page === 'projects' || page === 'plugins' || page === 'schedules' || page === 'extensions'
 
-  const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} query={chat.query} onQuery={chat.setQuery}
+  const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} userName={userName} query={chat.query} onQuery={chat.setQuery}
     activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating}
     projects={projectSnapshot.projects} sessionProjects={projectSnapshot.session_projects}
     onChat={() => navigate('chat')}
@@ -1006,8 +1020,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
       {window && resizeDirections.map(direction => <div aria-hidden="true" key={direction} className={`resize resize-${direction.toLowerCase()}`}
         onPointerDown={event => { if (event.button === 0) runWindowAction(() => window.startResizeDragging(direction)) }} />)}
       <WindowTitleBar title={personal?.style.title} dark={dark}
-        conversationTitle={page === 'chat' ? topic : undefined}
-        onClearConversation={page === 'chat' && messages.length > 0 ? () => setChatAction({ kind: 'clear_messages' }) : undefined}
+        conversationTitle={page === 'chat' && authSnapshot.profile.logged_in && authSnapshot.profile.onboarding_completed && !replayingOnboarding ? topic : undefined}
+        onClearConversation={page === 'chat' && authSnapshot.profile.logged_in && authSnapshot.profile.onboarding_completed && !replayingOnboarding && messages.length > 0 ? () => setChatAction({ kind: 'clear_messages' }) : undefined}
         sidebar={narrow ? drawer : sidebar} onSidebar={() => narrow ? setDrawer(value => !value) : setSidebar(value => !value)}
         toggleRef={sidebarToggle} actions={window ? {
           maximize: () => runWindowAction(() => window.toggleMaximize()), minimize: () => runWindowAction(() => window.minimize()),
@@ -1018,7 +1032,30 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
           }),
           maximized, compacted,
         } : undefined} />
-      <div className="workspace">
+      {splashActive && <SplashScreen dark={dark} reduced={reduced} onDone={() => setSplashActive(false)} />}
+      {!splashActive && authReady && !authSnapshot.profile.logged_in ? (
+        <LoginScreen
+          dark={dark}
+          snapshot={authSnapshot}
+          onSnapshot={setAuthSnapshot}
+          onSignedIn={snap => {
+            setAuthSnapshot(snap)
+            setReplayingOnboarding(false)
+            refreshService()
+          }}
+          onKeySaved={refreshService}
+        />
+      ) : !splashActive && authReady && (!authSnapshot.profile.onboarding_completed || replayingOnboarding) ? (
+        <OnboardingScreen
+          snapshot={authSnapshot}
+          onFinished={snap => {
+            setAuthSnapshot(snap)
+            setReplayingOnboarding(false)
+            setWelcomeNonce(n => n + 1)
+            setPage('chat')
+          }}
+        />
+      ) : <div className="workspace">
         {!narrow && <div className="sidebar-slot" data-open={sidebar} inert={!sidebar}>{navigation}</div>}
         {narrow && <MobileSidebar open={drawer} onClose={() => {
           setDrawer(false)
@@ -1189,6 +1226,10 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                 userAvatar={userAvatar} onAvatarChange={setUserAvatar} assistantAvatar={assistantAvatar} onAssistantChange={setAssistantAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
                 memorySnapshot={memorySnapshot} onMemoryAction={handleMemoryAction}
                 onCloudChanged={setCloudSnapshot}
+                authSnapshot={authSnapshot}
+                onAuthChanged={snap => { setAuthSnapshot(snap); if (!snap.profile.logged_in) setPage('chat') }}
+                onReplaySplash={() => setSplashActive(true)}
+                onReplayOnboarding={() => setReplayingOnboarding(true)}
                 thinkingEffort={effectiveThinking} onThinkingEffortSync={effort => { setLocalThinking(effort); if (native) refreshService() }}
                 onHistory={async (enabled, restoreLast) => {
                   const changed = await chat.setPreferences(enabled, restoreLast)
@@ -1208,7 +1249,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
             </motion.section>
           </AnimatePresence>
         </main>
-      </div>
+      </div>}
       {sidebarEditProject && <Dialog open title={t('projects.editTitle')} description={t('projects.modalDesc')}
         onOpenChange={open => { if (!open) setSidebarEditProject(null) }}
         actions={<><Button onClick={() => setSidebarEditProject(null)}>{t('common.cancel')}</Button>

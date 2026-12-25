@@ -861,6 +861,26 @@ impl AiService {
         outcome
     }
 
+    pub async fn auth_call(&self, payload: Value) -> Result<Value, String> {
+        let reply = self
+            .control_with_budget(
+                json!({ "v": VERSION, "kind": "auth_call", "id": 1, "payload": payload }),
+                Duration::from_secs(15),
+            )
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        match (reply.kind.as_str(), reply.data) {
+            ("auth_ok", Some(data)) => Ok(data),
+            ("auth_err", Some(data)) => Err(data
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| data.get("code").and_then(Value::as_str))
+                .unwrap_or("认证请求失败，请稍后重试。")
+                .to_owned()),
+            _ => Err("认证服务响应异常。".to_owned()),
+        }
+    }
+
     pub async fn cloud_save_token(&self, endpoint: String, token: String) -> Result<(), Error> {
         if token.is_empty() || token.len() > 512 || !token.bytes().all(|b| (33..=126).contains(&b))
         {

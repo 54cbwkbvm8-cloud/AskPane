@@ -607,3 +607,120 @@ body:has(.shell[data-native=yes]) {
 .cloud-quick-row { display: flex; align-items: center; gap: 8px; }
 .cloud-quick-row .ui-field { flex: 1; }
 .cloud-artifacts-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+
+/* Cold-start Splash Screen (Logo + iOS hello-inspired cursive AskPane stroke animation) */
+.splash-overlay {
+  position: fixed; inset: var(--title-height) 0 0 0; z-index: 60;
+  display: grid; place-items: center; background: var(--app-canvas);
+  transition: opacity 320ms var(--ui-ease);
+}
+.splash-overlay.is-exiting { opacity: 0; pointer-events: none; }
+.splash-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.splash-logo-wrap { animation: splash-logo-pop 520ms cubic-bezier(.22, 1.18, .36, 1) both; }
+.splash-logo { width: 72px; height: 72px; object-fit: contain; border-radius: 18px; box-shadow: var(--app-shadow); }
+.splash-wordmark { overflow: visible; max-width: min(320px, 80vw); height: auto; }
+.splash-stroke {
+  stroke-dasharray: 1000; stroke-dashoffset: 1000;
+  animation-name: askpane-write; animation-timing-function: cubic-bezier(.37, 0, .22, 1); animation-fill-mode: forwards;
+}
+.splash-overlay.is-reduced .splash-logo-wrap { animation: surface-in 180ms ease both; }
+.splash-overlay.is-reduced .splash-stroke { stroke-dashoffset: 0; animation: surface-in 220ms ease both; }
+.splash-skip { position: absolute; inset: auto 18px 14px auto; font-size: 12px; color: var(--app-muted); opacity: .72; }
+.splash-skip:hover { opacity: 1; }
+@keyframes splash-logo-pop {
+  from { opacity: 0; transform: translateY(10px) scale(.86); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes askpane-write {
+  from { stroke-dashoffset: 1000; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Dual-mode Login & Unified 2-Step Onboarding */
+.auth-shell {
+  flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center;
+  padding: 24px var(--page-pad); background: var(--app-canvas);
+}
+.auth-card, .onboarding-card {
+  width: min(100%, 440px); padding: 24px 26px; border-radius: var(--radius-panel);
+  border: 1px solid var(--app-edge); background: var(--app-panel); box-shadow: var(--app-shadow);
+  display: flex; flex-direction: column; gap: 16px;
+}
+.onboarding-card { width: min(100%, 660px); }
+.auth-brand { display: flex; align-items: center; gap: 12px; }
+.auth-brand h1 { font-size: 20px; margin: 0; }
+.auth-brand p { margin: 2px 0 0; font-size: 12.5px; }
+.auth-logo { width: 42px; height: 42px; object-fit: contain; flex: none; }
+.auth-mode-tabs { display: flex; justify-content: center; }
+.auth-mode-tabs .ui-segment { width: 100%; }
+.auth-body { display: flex; flex-direction: column; gap: 12px; }
+.auth-server-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: var(--radius-control); background: var(--app-well); border: 1px solid var(--app-edge);
+  font-size: 11.5px;
+}
+.auth-server-meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.auth-server-meta code { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+.auth-server-actions { display: inline-flex; align-items: center; gap: 4px; }
+.auth-server-editor { display: flex; gap: 8px; align-items: center; }
+.auth-server-editor .ui-field { flex: 1; }
+.auth-form { display: flex; flex-direction: column; gap: 12px; }
+.auth-password-row { display: flex; align-items: center; gap: 6px; }
+.auth-password-row .ui-field { flex: 1; }
+.auth-eye-btn { flex: none; min-height: var(--ui-control-height); padding: 0 9px; font-size: 12px; color: var(--app-muted); }
+.auth-password-links { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+.auth-link-btn {
+  border: 0; background: transparent; padding: 2px 0; font-size: 12px; color: var(--app-muted);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.auth-link-btn:hover { color: var(--app-text); }
+.auth-submit { width: 100%; margin-top: 4px; }
+.auth-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.auth-code-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;
+  border-radius: var(--radius-control); background: var(--app-well); border: 1px solid var(--app-edge); font-size: 12.5px;
+}
+.auth-code-banner strong { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.08em; }
+.auth-api-intro { margin: 0; font-size: 12.5px; line-height: 1.55; }
+.auth-optional-key { border: 1px solid var(--app-edge); border-radius: var(--radius-control); background: var(--app-well); padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
+.auth-optional-toggle {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; background: transparent;
+  color: var(--app-text); font-size: 12.5px; font-weight: 560; padding: 2px 0;
+}
+.auth-optional-toggle svg { width: 14px; height: 14px; color: var(--app-muted); }
+.auth-optional-fields { display: grid; gap: 10px; }
+.auth-api-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.auth-error { margin: 0; padding: 8px 10px; border-radius: var(--radius-control); background: var(--app-danger-bg); color: var(--app-danger); font-size: 12.5px; }
+
+.onboarding-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.onboarding-head h1 { font-size: 20px; margin: 0; }
+.onboarding-head p { margin: 0; font-size: 13px; }
+.onboarding-step { display: flex; flex-direction: column; gap: 16px; }
+.onboarding-group { display: flex; flex-direction: column; gap: 8px; }
+.onboarding-group h2 { margin: 0; font-size: 13.5px; font-weight: 620; }
+.onboarding-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.onboarding-pill {
+  padding: 6px 13px; border-radius: 999px; border: 1px solid var(--app-edge);
+  background: var(--app-well); color: var(--app-text); font-size: 12.5px;
+  transition: background var(--ui-transition) var(--ui-ease), border-color var(--ui-transition) var(--ui-ease);
+}
+.onboarding-pill:hover { background: var(--app-hover); }
+.onboarding-pill.is-selected { background: var(--app-primary); color: var(--app-on-primary); border-color: var(--app-primary); font-weight: 600; }
+.onboarding-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 6px; }
+.tutorial-actions { display: flex; flex-direction: column; gap: 8px; }
+.tutorial-stage { min-height: 180px; display: flex; flex-direction: column; justify-content: center; }
+.tutorial-placeholder { padding: 30px 18px; border: 1px dashed var(--app-edge); border-radius: var(--radius-control); text-align: center; }
+.tutorial-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tutorial-table th, .tutorial-table td { padding: 8px 10px; border-bottom: 1px solid var(--app-edge); text-align: left; }
+.tutorial-table th { background: var(--app-well); font-weight: 620; }
+.tutorial-row { animation: message-in 260ms var(--ui-ease) both; }
+.tutorial-cell-btn {
+  padding: 2px 8px; border-radius: 6px; border: 1px solid var(--app-edge);
+  background: var(--app-well); color: var(--app-text); font-size: 12px;
+}
+.tutorial-cell-btn:hover { background: var(--app-hover); }
+.is-flash { animation: cell-flash 900ms var(--ui-ease); }
+@keyframes cell-flash {
+  0% { background: color-mix(in srgb, var(--app-ok) 24%, transparent); }
+  100% { background: transparent; }
+}

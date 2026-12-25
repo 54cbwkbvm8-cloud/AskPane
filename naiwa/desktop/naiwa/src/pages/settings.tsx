@@ -23,6 +23,7 @@ import type { MemoryAction, MemorySnapshot } from '../state/memory'
 import { MemorySettings } from './memory-settings'
 import { ShortcutSettings } from './shortcut-settings'
 import { emptyCloudSnapshot, manageCloudWorkspace, type CloudSnapshot } from '../state/agent'
+import { manageAuth, type AuthSnapshot } from '../state/auth'
 
 type SettingsProps = {
   startCategory?: string
@@ -53,6 +54,10 @@ type SettingsProps = {
   thinkingEffort?: ThinkingEffort
   onThinkingEffortSync?: (effort: ThinkingEffort) => void
   onCloudChanged?: (snapshot: CloudSnapshot) => void
+  authSnapshot?: AuthSnapshot
+  onAuthChanged?: (snapshot: AuthSnapshot) => void
+  onReplaySplash?: () => void
+  onReplayOnboarding?: () => void
 }
 
 const fontOptions = [90, 100, 110, 120].map(value => ({ value: String(value), label: `${value}%` }))
@@ -677,11 +682,95 @@ function LoginPreference() {
   </SettingsRow>
 }
 
+function AccountSection({
+  snapshot,
+  onChanged,
+}: {
+  snapshot: AuthSnapshot
+  onChanged?: (snap: AuthSnapshot) => void
+}) {
+  const { isEn } = useI18n()
+  const [nickname, setNickname] = useState(snapshot.profile.nickname)
+  const [working, setWorking] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  async function saveNickname() {
+    if (!nickname.trim()) return
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageAuth({ kind: 'update_profile', nickname: nickname.trim() })
+      if (reply.kind === 'snapshot') {
+        onChanged?.(reply.snapshot)
+        setNotice(isEn ? 'Display name updated.' : '用户名称已更新。')
+      }
+    } catch (err) {
+      setNotice(String(err))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function toggleServer() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageAuth({ kind: snapshot.local_server_running ? 'stop_local_server' : 'start_local_server' })
+      if (reply.kind === 'snapshot') onChanged?.(reply.snapshot)
+    } catch (err) {
+      setNotice(String(err))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function logout() {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageAuth({ kind: 'logout' })
+      if (reply.kind === 'snapshot') onChanged?.(reply.snapshot)
+    } catch (err) {
+      setNotice(String(err))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return <SettingsSection title={isEn ? 'Account & Sign-in' : '账号与登录'}>
+    <SettingsRow
+      title={isEn ? 'Sign-in Mode' : '当前登录方式'}
+      description={snapshot.profile.mode === 'account'
+        ? (isEn ? `Signed in as ${snapshot.profile.account ?? snapshot.profile.nickname} (${snapshot.profile.server_url})` : `账号登录：${snapshot.profile.account ?? snapshot.profile.nickname}（服务地址：${snapshot.profile.server_url}）`)
+        : (isEn ? 'API Login (local DPAPI credentials, no remote account required)' : 'API 登录（使用本机 Windows DPAPI 加密凭据）')}>
+      <Badge>{snapshot.profile.mode === 'account' ? (isEn ? 'Account' : '账号登录') : (isEn ? 'API Login' : 'API 登录')}</Badge>
+    </SettingsRow>
+    <SettingsRow title={isEn ? 'Display Name' : '用户名称'} description={isEn ? 'Displayed in the sidebar and welcome greeting.' : '显示在左侧栏左下角与首页问候语中。'}>
+      <Input aria-label={isEn ? 'Profile Display Name' : '用户显示名称'} maxLength={40} value={nickname}
+        disabled={working} onChange={e => setNickname(e.target.value)} />
+      <Button type="button" variant="soft" disabled={working || !nickname.trim() || nickname.trim() === snapshot.profile.nickname}
+        onClick={() => void saveNickname()}>{isEn ? 'Save' : '保存'}</Button>
+    </SettingsRow>
+    {snapshot.profile.mode === 'account' && <SettingsRow
+      title={isEn ? 'Managed Local Auth Server' : '本机托管认证服务'}
+      description={snapshot.local_server_running
+        ? (isEn ? `Running on port ${snapshot.local_server_port ?? 18420} (exits cleanly with AskPane).` : `运行中（端口 ${snapshot.local_server_port ?? 18420}，随 AskPane 退出自动回收）。`)
+        : (isEn ? 'Stopped (auto-starts when signing in locally).' : '未启动（使用本机地址登录时自动拉起）。')}>
+      <Button type="button" variant="soft" disabled={working} onClick={() => void toggleServer()}>
+        {snapshot.local_server_running ? (isEn ? 'Stop Server' : '停止服务') : (isEn ? 'Start Local Server' : '启动本地服务')}
+      </Button>
+    </SettingsRow>}
+    <SettingsRow title={isEn ? 'Switch Account / Sign Out' : '退出登录 / 切换账号'}
+      description={isEn ? 'Returns to the Sign-in screen without deleting local chats, projects, or API keys.' : '返回登录页以切换账号或登录方式，不会删除本机聊天记录、项目与 API Key。'}>
+      <Button type="button" disabled={working} onClick={() => void logout()}>{isEn ? 'Sign Out' : '退出登录'}</Button>
+    </SettingsRow>
+    {notice && <p className="muted" role="status">{notice}</p>}
+  </SettingsSection>
+}
+
 export function Settings({
   theme, setTheme, language = 'system', setLanguage, reduced, setReduced, dark, aiStatus, onKeySaved,
   historyEnabled, restoreLast, onHistory, onDeleteSavedHistory, fontScale, setFontScale,
   personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory, initialAiProvider,
   memorySnapshot, onMemoryAction, thinkingEffort, onThinkingEffortSync, onCloudChanged,
+  authSnapshot, onAuthChanged, onReplaySplash, onReplayOnboarding,
 }: SettingsProps) {
   const { t, isEn } = useI18n()
   const categories: { id: string; label: string; icon: IconName; description: string }[] = [
@@ -808,6 +897,7 @@ export function Settings({
         </SettingsRow>
       </SettingsSection>}
       {category === 'general' && <>
+        {authSnapshot && <AccountSection snapshot={authSnapshot} onChanged={onAuthChanged} />}
         <SettingsSection title={t('settings.general.langSection')}>
           <SettingsRow title={t('settings.general.langTitle')} description={t('settings.general.langDesc')}>
             <SegmentedControl label={t('settings.general.langTitle')} options={languageOptions} value={language}
@@ -868,6 +958,12 @@ export function Settings({
       {category === 'about' && <SettingsSection title={t('settings.ai.aboutSection')}>
         <SettingsRow title="AskPane" description={t('settings.ai.aboutTagline')}><img className="about-logo" src={brandAppIcon(dark)} alt="" /></SettingsRow>
         <SettingsRow title={t('settings.ai.currentVersion')} description={`v${version}`} />
+        {onReplaySplash && <SettingsRow title={isEn ? 'Startup Animation' : '启动动画'} description={isEn ? 'Replay the AskPane Logo and cursive hello-style startup animation.' : '重播冷启动 Logo 与仿 iOS 手写描边书写 AskPane 动画。'}>
+          <Button type="button" variant="soft" onClick={onReplaySplash}>{isEn ? 'Replay Startup Animation' : '重播启动动画'}</Button>
+        </SettingsRow>}
+        {onReplayOnboarding && <SettingsRow title={isEn ? 'First-Time Onboarding' : '首次引导与表格教学'} description={isEn ? 'Revisit role/tone preferences and the interactive spreadsheet tutorial.' : '重新调整职位/语气/深度偏好或重温交互式表格动画教程。'}>
+          <Button type="button" variant="soft" onClick={onReplayOnboarding}>{isEn ? 'Replay Onboarding' : '重温首次引导'}</Button>
+        </SettingsRow>}
       </SettingsSection>}
       {notice && <p className="setting-notice" role="status">{notice}</p>}
     </div>
