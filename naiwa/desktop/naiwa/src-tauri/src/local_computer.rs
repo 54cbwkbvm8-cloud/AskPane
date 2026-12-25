@@ -472,7 +472,7 @@ fn build_tool_schemas(
     }
 
     for srv in &mcp_snap.servers {
-        if !srv.enabled {
+        if !srv.enabled || srv.pending_review {
             continue;
         }
         for tool in &srv.tools {

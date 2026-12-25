@@ -206,10 +206,12 @@ export const builtinPluginSpecs: BuiltinPluginSpec[] = [
 export type CustomPlugin = {
   id: string
   name: string
+  alias?: string
   description: string
   category: string
   system_instruction: string
   prompt_template: string
+  source?: string
   enabled: boolean
   created_at: number
 }
@@ -236,6 +238,7 @@ export type PluginReply =
 export type PluginAction =
   | { kind: 'read' }
   | { kind: 'set_enabled'; id: string; enabled: boolean }
+  | { kind: 'create_custom'; name: string; alias: string; description: string; category: string; system_instruction: string; prompt_template: string }
   | { kind: 'import_declarative'; json_text: string }
   | { kind: 'import_from_file' }
   | { kind: 'remove_custom'; id: string }
@@ -333,9 +336,30 @@ export async function managePlugins(action: PluginAction): Promise<PluginReply> 
       writeLocalPlugins(next)
       return { kind: 'snapshot', snapshot: next }
     }
+    case 'create_custom': {
+      const name = action.name.trim()
+      const description = action.description.trim()
+      const system_instruction = action.system_instruction.trim()
+      if (!name || !description || !system_instruction) throw 'bad_input'
+      const item: CustomPlugin = {
+        id: `custom-${Date.now()}-${snap.custom.length}`,
+        name,
+        alias: action.alias.trim() || name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff-]+/g, '-'),
+        description,
+        category: action.category.trim() || '自定义插件',
+        system_instruction,
+        prompt_template: action.prompt_template.trim(),
+        source: 'custom',
+        enabled: true,
+        created_at: Date.now(),
+      }
+      const next: PluginSnapshot = { ...snap, custom: [item, ...snap.custom] }
+      writeLocalPlugins(next)
+      return { kind: 'snapshot', snapshot: next }
+    }
     case 'import_declarative': {
       const parsed = JSON.parse(action.json_text) as Record<string, unknown>
-      const allowed = new Set(['name', 'description', 'category', 'system_instruction', 'prompt_template'])
+      const allowed = new Set(['name', 'alias', 'description', 'category', 'system_instruction', 'prompt_template'])
       if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).some(k => !allowed.has(k))) throw 'bad_input'
       const name = String(parsed.name ?? '').trim()
       const description = String(parsed.description ?? '').trim()
@@ -344,10 +368,12 @@ export async function managePlugins(action: PluginAction): Promise<PluginReply> 
       const item: CustomPlugin = {
         id: `custom-${Date.now()}-${snap.custom.length}`,
         name,
+        alias: String(parsed.alias ?? '').trim() || name,
         description,
         category: String(parsed.category ?? '').trim() || '声明式模板',
         system_instruction,
         prompt_template: String(parsed.prompt_template ?? '').trim(),
+        source: 'import',
         enabled: true,
         created_at: Date.now(),
       }

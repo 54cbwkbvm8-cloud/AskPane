@@ -35,6 +35,7 @@ mod pet_payload;
 mod plugins;
 mod projects;
 mod schedules;
+mod skills;
 #[cfg(windows)]
 mod screen_win32;
 mod sidecar;
@@ -209,6 +210,7 @@ fn main() {
         .manage(projects::ProjectStore::default())
         .manage(plugins::PluginStore::default())
         .manage(schedules::ScheduleStore::default())
+        .manage(skills::SkillStore::default())
         .manage(local_tools::LocalToolsStore::default())
         .manage(mcp::McpStore::default())
         .manage(local_computer::LocalComputerStore::default())
@@ -244,6 +246,7 @@ fn main() {
             memory::memory_manage,
             projects::projects_manage,
             plugins::plugins_manage,
+            skills::skills_manage,
             schedules::schedules_manage,
             mcp::extensions_manage,
             local_computer::local_computer_run,
@@ -280,6 +283,7 @@ fn main() {
         memory::memory_manage,
         projects::projects_manage,
         plugins::plugins_manage,
+        skills::skills_manage,
         schedules::schedules_manage,
         mcp::extensions_manage,
         local_computer::local_computer_run,

@@ -66,6 +66,15 @@ import {
   type ScheduleSnapshot,
 } from '../state/workspace'
 import { buildWelcomeGreeting, pickWelcomePrompts, rememberPromptIds } from '../state/welcome'
+import {
+  buildMentionCandidates,
+  composeMentionContext,
+  emptySkillsSnapshot,
+  manageSkills,
+  type AttachedMention,
+  type MentionCandidate,
+  type SkillsFullSnapshot,
+} from '../state/skills'
 import { emptyAuthSnapshot, manageAuth, type AuthSnapshot } from '../state/auth'
 import { SplashScreen } from '../components/splash'
 import { LoginScreen, OnboardingScreen } from '../components/auth-onboarding'
@@ -158,6 +167,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [scheduleToast, setScheduleToast] = useState<RunRecord | null>(null)
   const [projectSnapshot, setProjectSnapshot] = useState<ProjectSnapshot>(emptyProjectSnapshot)
   const [pluginSnapshot, setPluginSnapshot] = useState<PluginSnapshot>(defaultPluginSnapshot)
+  const [skillsSnapshot, setSkillsSnapshot] = useState<SkillsFullSnapshot>(emptySkillsSnapshot)
+  const [attachedMentions, setAttachedMentions] = useState<AttachedMention[]>([])
   const [scheduleSnapshot, setScheduleSnapshot] = useState<ScheduleSnapshot>(emptyScheduleSnapshot)
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
   const [sidebarEditProject, setSidebarEditProject] = useState<{ id: string; name: string; summary: string; directory: string | null; instruction: string } | null>(null)
@@ -234,6 +245,9 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     }).catch(() => undefined)
     void managePlugins({ kind: 'read' }).then(reply => {
       if (active && reply.kind === 'snapshot') setPluginSnapshot(reply.snapshot)
+    }).catch(() => undefined)
+    void manageSkills({ kind: 'read' }).then(reply => {
+      if (active && reply.kind === 'snapshot') setSkillsSnapshot(reply.snapshot)
     }).catch(() => undefined)
     void manageSchedules({ kind: 'read' }).then(reply => {
       if (active && reply.kind === 'snapshot') setScheduleSnapshot(reply.snapshot)
@@ -573,6 +587,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
 
   function discardDraft() {
     setDraft('')
+    setAttachedMentions([])
     if (native) {
       setQuick(null)
       void attachments.clear()
@@ -670,6 +685,28 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     setActivePluginContext(ctx)
     if (ctx.draftPrefix && !draft.trim()) setDraft(ctx.draftPrefix)
     setPage('chat')
+    requestAnimationFrame(() => editor.current?.focus())
+  }
+
+  const mentionCandidates = useMemo(
+    () => buildMentionCandidates(pluginSnapshot, skillsSnapshot.skills, isEn),
+    [pluginSnapshot, skillsSnapshot.skills, isEn],
+  )
+
+  function handleSelectMention(candidate: MentionCandidate) {
+    if (candidate.interactive) {
+      setChatPluginTool({ id: candidate.id, custom: candidate.customPlugin })
+      return
+    }
+    setAttachedMentions(prev => {
+      const nextItem: AttachedMention = {
+        id: candidate.id,
+        kind: candidate.kind === 'skill' ? 'skill' : 'plugin',
+        name: candidate.name,
+        instruction: candidate.instruction,
+      }
+      return [...prev.filter(x => x.id !== candidate.id), nextItem].slice(-3)
+    })
     requestAnimationFrame(() => editor.current?.focus())
   }
 
@@ -820,14 +857,16 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
       submitCloudAgent(payloadText)
       return true
     }
-    const extra = (activeProject || activePluginContext)
-      ? { projectId: activeProject?.id, pluginContext: activePluginContext?.context }
+    const composedPluginContext = composeMentionContext(attachedMentions, activePluginContext?.context)
+    const extra = (activeProject || composedPluginContext)
+      ? { projectId: activeProject?.id, pluginContext: composedPluginContext }
       : undefined
     const hasExplicitMemory = !ids?.length && !imageGrant && Boolean(detectExplicitMemory(cleanDraft))
     if (hasExplicitMemory) {
       setDraft('')
       setNotice('')
       setActivePluginContext(null)
+      setAttachedMentions([])
       followBottom.current = true
       setAwayFromBottom(false)
       void processExplicitMemory(cleanDraft).finally(() => {
@@ -839,6 +878,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     setDraft('')
     setNotice('')
     setActivePluginContext(null)
+    setAttachedMentions([])
     followBottom.current = true
     setAwayFromBottom(false)
     return true
@@ -1214,6 +1254,10 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     modelPending={modelPending} onModelSelect={selectComposerModel}
                     onManageModels={() => { setSettingsAiProvider(activeProvider); setSettingsStart('models'); navigate('settings') }}
                     thinkingEffort={effectiveThinking} thinkingPending={thinkingPending} thinkingSupported={thinkingSupported} onThinkingChange={changeThinkingEffort}
+                    mentionCandidates={mentionCandidates}
+                    attachedMentions={attachedMentions}
+                    onSelectMention={handleSelectMention}
+                    onRemoveMention={id => setAttachedMentions(prev => prev.filter(item => item.id !== id))}
                     onCapture={native ? () => { setCaptureDisplay(null); void capture.open('region') } : undefined}
                     onVoice={native ? () => setVoiceOpen(true) : undefined}
                     onAttachments={native ? () => { void attachments.choose() } : undefined}
@@ -1234,7 +1278,14 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
               </>}
               {isModulePage && <WorkspaceModule page={page}
                 projectSnapshot={projectSnapshot} onProjectSnapshot={setProjectSnapshot} onEnterProject={(proj, fresh) => void enterProjectChat(proj, fresh)}
-                pluginSnapshot={pluginSnapshot} onPluginSnapshot={setPluginSnapshot} onActivatePluginContext={activatePluginContext} activeProject={activeProject}
+                pluginSnapshot={pluginSnapshot} onPluginSnapshot={setPluginSnapshot}
+                skillsSnapshot={skillsSnapshot} onSkillsSnapshot={setSkillsSnapshot}
+                onExtensionsRefresh={() => {
+                  void manageExtensions({ kind: 'read' }).then(reply => {
+                    if (reply.kind === 'snapshot') setExtSnapshot(reply.snapshot)
+                  }).catch(() => undefined)
+                }}
+                onActivatePluginContext={activatePluginContext} activeProject={activeProject}
                 scheduleSnapshot={scheduleSnapshot} onScheduleSnapshot={setScheduleSnapshot} onOpenSession={sid => void selectChat(sid)}
                 onOpenOcr={() => { navigate('chat'); setCaptureDisplay(null); void capture.open('region') }}
                 onOpenVoiceSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('voice'); navigate('settings') }}

@@ -181,6 +181,8 @@ pub enum Code {
     UnsupportedContent,
     EmptyContent,
     ToolsUnsupported,
+    NotFound,
+    UnsafeFile,
 }
 
 fn deserialize_tool_arguments<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -859,6 +861,61 @@ impl AiService {
         drop(stdin);
         let _ = timeout(EXIT_LIMIT, child.wait()).await;
         outcome
+    }
+
+    pub async fn marketplace_fetch(&self, repo: String) -> Result<Value, Error> {
+        if repo.trim().is_empty() || repo.len() > 256 {
+            return Err(Error::BadInput);
+        }
+        let reply = self
+            .control_with_budget(
+                json!({ "v": VERSION, "kind": "marketplace_fetch", "id": 1, "repo": repo }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        match (reply.kind.as_str(), reply.data, reply.code) {
+            ("marketplace_fetched", Some(data), None) => Ok(data),
+            (
+                "rejected",
+                None,
+                Some(Code::BadInput | Code::UnsafeUrl | Code::RedirectBlocked | Code::UnsafeFile),
+            ) => Err(Error::BadInput),
+            ("rejected", None, Some(_)) => Err(Error::Io),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    pub async fn marketplace_fetch_item(
+        &self,
+        repo: String,
+        branch: String,
+        item_kind: String,
+        source_path: String,
+    ) -> Result<Value, Error> {
+        let reply = self
+            .control_with_budget(
+                json!({
+                    "v": VERSION,
+                    "kind": "marketplace_fetch_item",
+                    "id": 1,
+                    "repo": repo,
+                    "branch": branch,
+                    "itemKind": item_kind,
+                    "sourcePath": source_path
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        match (reply.kind.as_str(), reply.data, reply.code) {
+            ("marketplace_item", Some(data), None) => Ok(data),
+            (
+                "rejected",
+                None,
+                Some(Code::BadInput | Code::UnsafeUrl | Code::RedirectBlocked | Code::UnsafeFile),
+            ) => Err(Error::BadInput),
+            ("rejected", None, Some(_)) => Err(Error::Io),
+            _ => Err(Error::Protocol),
+        }
     }
 
     pub async fn auth_call(&self, payload: Value) -> Result<Value, String> {

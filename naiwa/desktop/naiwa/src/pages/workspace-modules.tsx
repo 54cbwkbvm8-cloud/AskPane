@@ -1,3 +1,4 @@
+import { DropdownMenu as RadixMenu } from 'radix-ui'
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '../components/icons'
 import { Badge, Button, Input, SearchInput, Switch, Textarea } from '../components/ui/controls'
@@ -9,6 +10,13 @@ import {
   manageExtensions,
   type ExtensionsSnapshot,
 } from '../state/extensions'
+import {
+  emptySkillsSnapshot,
+  manageSkills,
+  type ImportSummary,
+  type SkillEntry,
+  type SkillsFullSnapshot,
+} from '../state/skills'
 import {
   BUILTIN_CITATION,
   BUILTIN_CODE_REVIEW,
@@ -54,6 +62,9 @@ export type WorkspaceModuleProps = {
   onEnterProject?: (project: Project, newSession: boolean) => void
   pluginSnapshot?: PluginSnapshot
   onPluginSnapshot?: (snap: PluginSnapshot) => void
+  skillsSnapshot?: SkillsFullSnapshot
+  onSkillsSnapshot?: (snap: SkillsFullSnapshot) => void
+  onExtensionsRefresh?: () => void
   onActivatePluginContext?: (ctx: ActivePluginContext) => void
   activeProject?: Project | null
   scheduleSnapshot?: ScheduleSnapshot
@@ -453,40 +464,130 @@ export function PluginToolDialog({
   return null
 }
 
+function McpImportDialog({
+  open,
+  working,
+  onClose,
+  onImport,
+}: {
+  open: boolean
+  working: boolean
+  onClose: () => void
+  onImport: (configText: string) => Promise<void>
+}) {
+  const { t } = useI18n()
+  const [text, setText] = useState('')
+  if (!open) return null
+  return <Dialog open title={t('plugins.mcpImportTitle')} description={t('plugins.mcpImportDesc')}
+    onOpenChange={visible => { if (!visible) onClose() }}
+    actions={<><Button onClick={onClose}>{t('common.cancel')}</Button>
+      <Button variant="primary" disabled={working || !text.trim()} onClick={() => {
+        void onImport(text).then(() => { setText(''); onClose() })
+      }}>{t('common.confirm')}</Button></>}>
+    <Textarea rows={8} aria-label={t('plugins.mcpImportTitle')}
+      placeholder={'{\n  "mcpServers": {\n    "notes": { "command": "C:\\\\Tools\\\\notes-mcp.exe", "args": ["--stdio"] }\n  }\n}\n\n# 或 Codex config.toml:\n# [mcp_servers.docs]\n# command = "C:\\\\Tools\\\\docs-mcp.exe"\n# args = ["--stdio"]'}
+      value={text} onChange={event => setText(event.target.value)} />
+  </Dialog>
+}
+
 function PluginsView({
   externalSnapshot,
   onSnapshot,
+  externalSkills,
+  onSkillsSnapshot,
+  onExtensionsRefresh,
   onActivatePluginContext,
   activeProject,
 }: {
   externalSnapshot?: PluginSnapshot
   onSnapshot?: (snap: PluginSnapshot) => void
+  externalSkills?: SkillsFullSnapshot
+  onSkillsSnapshot?: (snap: SkillsFullSnapshot) => void
+  onExtensionsRefresh?: () => void
   onActivatePluginContext?: (ctx: ActivePluginContext) => void
   activeProject?: Project | null
 }) {
   const { t, isEn } = useI18n()
   const [localSnap, setLocalSnap] = useState<PluginSnapshot>(externalSnapshot ?? defaultPluginSnapshot)
   const snapshot = externalSnapshot ?? localSnap
-  const [tab, setTab] = useState<'enabled' | 'explore'>('explore')
+  const [localSkills, setLocalSkills] = useState<SkillsFullSnapshot>(externalSkills ?? emptySkillsSnapshot)
+  const skillsSnap = externalSkills ?? localSkills
+  const [sectionTab, setSectionTab] = useState<'plugins' | 'skills' | 'marketplace'>('plugins')
+  const [pluginFilter, setPluginFilter] = useState<'all' | 'enabled'>('all')
   const [query, setQuery] = useState('')
-  const [importing, setImporting] = useState(false)
-  const [importJson, setImportJson] = useState('')
   const [activeTool, setActiveTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
 
+  // Create custom plugin modal
+  const [creatingPlugin, setCreatingPlugin] = useState(false)
+  const [pName, setPName] = useState('')
+  const [pAlias, setPAlias] = useState('')
+  const [pCategory, setPCategory] = useState('')
+  const [pDesc, setPDesc] = useState('')
+  const [pSysInstr, setPSysInstr] = useState('')
+  const [pPromptTpl, setPPromptTpl] = useState('')
+
+  // Create / edit skill modal
+  const [skillModal, setSkillModal] = useState<'new' | SkillEntry | null>(null)
+  const [skillInputMode, setSkillInputMode] = useState<'form' | 'paste'>('form')
+  const [sName, setSName] = useState('')
+  const [sSlug, setSSlug] = useState('')
+  const [sDesc, setSDesc] = useState('')
+  const [sBody, setSBody] = useState('')
+  const [sRawMd, setSRawMd] = useState('')
+
+  // Marketplace add & MCP import modals
+  const [marketInput, setMarketInput] = useState('')
+  const [addingMarket, setAddingMarket] = useState(false)
+  const [importingMcp, setImportingMcp] = useState(false)
+  const [importingJson, setImportingJson] = useState(false)
+  const [importJsonText, setImportJsonText] = useState('')
+
   useEffect(() => {
-    if (externalSnapshot) return
-    let live = true
-    void managePlugins({ kind: 'read' }).then(reply => {
-      if (live && reply.kind === 'snapshot') setLocalSnap(reply.snapshot)
-    }).catch(() => undefined)
-    return () => { live = false }
+    if (!externalSnapshot) {
+      let live = true
+      void managePlugins({ kind: 'read' }).then(reply => {
+        if (live && reply.kind === 'snapshot') setLocalSnap(reply.snapshot)
+      }).catch(() => undefined)
+      return () => { live = false }
+    }
   }, [externalSnapshot])
+
+  useEffect(() => {
+    if (!externalSkills) {
+      let live = true
+      void manageSkills({ kind: 'read' }).then(reply => {
+        if (live && reply.kind === 'snapshot') setLocalSkills(reply.snapshot)
+      }).catch(() => undefined)
+      return () => { live = false }
+    }
+  }, [externalSkills])
 
   function applySnap(next: PluginSnapshot) {
     setLocalSnap(next)
     onSnapshot?.(next)
+  }
+
+  function applySkills(next: SkillsFullSnapshot) {
+    setLocalSkills(next)
+    onSkillsSnapshot?.(next)
+  }
+
+  async function refreshPluginsFromHost() {
+    const reply = await managePlugins({ kind: 'read' })
+    if (reply.kind === 'snapshot') applySnap(reply.snapshot)
+  }
+
+  function formatSummary(summary: ImportSummary) {
+    const mcpPart = summary.mcp_pending > 0
+      ? t('plugins.marketMcpPendingNote', { count: summary.mcp_pending })
+      : ''
+    return t('plugins.marketInstalled', {
+      skills: summary.skills_added,
+      plugins: summary.plugins_added,
+      mcp: mcpPart,
+    })
   }
 
   async function togglePlugin(id: string, enabled: boolean) {
@@ -501,16 +602,25 @@ function PluginsView({
     }
   }
 
-  async function importFromText() {
-    if (!importJson.trim()) return
+  async function createCustomPlugin() {
+    if (!pName.trim() || !pDesc.trim() || !pSysInstr.trim()) return
     setWorking(true); setNotice('')
     try {
-      const reply = await managePlugins({ kind: 'import_declarative', json_text: importJson })
+      const reply = await managePlugins({
+        kind: 'create_custom',
+        name: pName.trim(),
+        alias: pAlias.trim(),
+        description: pDesc.trim(),
+        category: pCategory.trim() || (isEn ? 'Custom' : '自定义插件'),
+        system_instruction: pSysInstr.trim(),
+        prompt_template: pPromptTpl.trim(),
+      })
       if (reply.kind === 'snapshot') {
         applySnap(reply.snapshot)
-        setImportJson('')
-        setImporting(false)
-        setNotice(isEn ? 'Declarative plugin imported.' : '已导入声明式插件。')
+        setCreatingPlugin(false)
+        setPName(''); setPAlias(''); setPCategory(''); setPDesc(''); setPSysInstr(''); setPPromptTpl('')
+        setSectionTab('plugins')
+        setNotice(isEn ? 'Custom plugin created.' : '已创建自定义插件，可在聊天框通过 @ 唤起。')
       }
     } catch (error) {
       setNotice(safeMessage(error))
@@ -519,13 +629,16 @@ function PluginsView({
     }
   }
 
-  async function importFromFile() {
+  async function importFromText() {
+    if (!importJsonText.trim()) return
     setWorking(true); setNotice('')
     try {
-      const reply = await managePlugins({ kind: 'import_from_file' })
+      const reply = await managePlugins({ kind: 'import_declarative', json_text: importJsonText })
       if (reply.kind === 'snapshot') {
         applySnap(reply.snapshot)
-        setImporting(false)
+        setImportJsonText('')
+        setImportingJson(false)
+        setNotice(isEn ? 'Declarative plugin imported.' : '已导入声明式插件。')
       }
     } catch (error) {
       setNotice(safeMessage(error))
@@ -541,6 +654,201 @@ function PluginsView({
       if (reply.kind === 'snapshot') applySnap(reply.snapshot)
     } catch (error) {
       setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  function openNewSkill() {
+    setSName(''); setSSlug(''); setSDesc(''); setSBody(''); setSRawMd('')
+    setSkillInputMode('form')
+    setSkillModal('new')
+    setNotice('')
+  }
+
+  function openEditSkill(skill: SkillEntry) {
+    setSName(skill.name); setSSlug(skill.slug); setSDesc(skill.description); setSBody(skill.body)
+    setSkillInputMode('form')
+    setSkillModal(skill)
+    setNotice('')
+  }
+
+  async function saveSkill() {
+    setWorking(true); setNotice('')
+    try {
+      if (skillModal === 'new' && skillInputMode === 'paste') {
+        if (!sRawMd.trim()) return
+        const reply = await manageSkills({ kind: 'import_skill_text', markdown: sRawMd })
+        if (reply.kind === 'imported' || reply.kind === 'snapshot') {
+          applySkills(reply.snapshot)
+          setSkillModal(null)
+          setSectionTab('skills')
+          setNotice(isEn ? 'SKILL.md imported.' : '已解析并落盘标准 SKILL.md 技能。')
+        }
+      } else if (skillModal === 'new') {
+        if (!sName.trim() || !sDesc.trim() || !sBody.trim()) return
+        const reply = await manageSkills({
+          kind: 'create_skill',
+          name: sName.trim(),
+          slug: sSlug.trim(),
+          description: sDesc.trim(),
+          body: sBody.trim(),
+        })
+        if (reply.kind === 'snapshot') {
+          applySkills(reply.snapshot)
+          setSkillModal(null)
+          setSectionTab('skills')
+          setNotice(isEn ? 'Skill saved to skills/<slug>/SKILL.md.' : '已创建技能并写入 skills/<slug>/SKILL.md。')
+        }
+      } else if (skillModal) {
+        const reply = await manageSkills({
+          kind: 'update_skill',
+          id: skillModal.id,
+          name: sName.trim(),
+          description: sDesc.trim(),
+          body: sBody.trim(),
+        })
+        if (reply.kind === 'snapshot') {
+          applySkills(reply.snapshot)
+          setSkillModal(null)
+          setNotice(isEn ? 'Skill updated.' : '技能已更新。')
+        }
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function toggleSkill(id: string, enabled: boolean) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind: 'set_skill_enabled', id, enabled })
+      if (reply.kind === 'snapshot') applySkills(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function deleteSkill(id: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind: 'delete_skill', id })
+      if (reply.kind === 'snapshot') applySkills(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function importLocal(kind: 'import_local_file' | 'import_local_folder') {
+    if (!native) {
+      setImportingJson(true)
+      return
+    }
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind })
+      if (reply.kind === 'imported') {
+        applySkills(reply.snapshot)
+        await refreshPluginsFromHost()
+        if (reply.summary.mcp_pending > 0) onExtensionsRefresh?.()
+        setNotice(formatSummary(reply.summary))
+      } else if (reply.kind === 'snapshot') {
+        applySkills(reply.snapshot)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function addMarketplace(repoRaw: string) {
+    const repo = repoRaw.trim()
+    if (!repo) return
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind: 'add_marketplace', repo })
+      if (reply.kind === 'snapshot') {
+        applySkills(reply.snapshot)
+        setMarketInput('')
+        setAddingMarket(false)
+        setSectionTab('marketplace')
+        setNotice(isEn ? `Marketplace ${repo} added.` : `已添加插件市场：${repo}`)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function refreshMarketplace(repo: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind: 'refresh_marketplace', repo })
+      if (reply.kind === 'snapshot') {
+        applySkills(reply.snapshot)
+        setNotice(isEn ? `Refreshed ${repo}.` : `已刷新市场：${repo}`)
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function removeMarketplace(repo: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({ kind: 'remove_marketplace', repo })
+      if (reply.kind === 'snapshot') applySkills(reply.snapshot)
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function installMarketItem(repo: string, branch: string, itemKind: string, sourcePath: string) {
+    setWorking(true); setNotice('')
+    try {
+      const reply = await manageSkills({
+        kind: 'install_marketplace_item',
+        repo,
+        branch,
+        item_kind: itemKind,
+        source_path: sourcePath,
+      })
+      if (reply.kind === 'imported') {
+        applySkills(reply.snapshot)
+        await refreshPluginsFromHost()
+        if (reply.summary.mcp_pending > 0) onExtensionsRefresh?.()
+        setNotice(formatSummary(reply.summary))
+      }
+    } catch (error) {
+      setNotice(safeMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function importMcpConfigText(configText: string) {
+    setWorking(true); setNotice('')
+    try {
+      await manageExtensions({ kind: 'import_mcp_config', config_text: configText })
+      onExtensionsRefresh?.()
+      setNotice(isEn
+        ? 'MCP servers imported as Pending Review. Open Extensions to verify command & args and click Approve & Enable.'
+        : '已导入 MCP 配置至「扩展」页待审核列表，请前往扩展页核对命令与参数后点击「确认启用」。')
+    } catch (error) {
+      setNotice(safeMessage(error))
+      throw error
     } finally {
       setWorking(false)
     }
@@ -562,31 +870,79 @@ function PluginsView({
   const q = query.trim().toLowerCase()
   const visibleBuiltins = builtinPluginSpecs.filter(item => {
     const enabled = Boolean(snapshot.builtin_enabled[item.id])
-    if (tab === 'enabled' && !enabled) return false
+    if (pluginFilter === 'enabled' && !enabled) return false
     if (!q) return true
     return (isEn ? `${item.nameEn} ${item.descEn}` : `${item.nameZh} ${item.descZh}`).toLowerCase().includes(q)
   })
   const visibleCustom = snapshot.custom.filter(item => {
-    if (tab === 'enabled' && !item.enabled) return false
+    if (pluginFilter === 'enabled' && !item.enabled) return false
     if (!q) return true
-    return `${item.name} ${item.description} ${item.category}`.toLowerCase().includes(q)
+    return `${item.name} ${item.alias ?? ''} ${item.description} ${item.category}`.toLowerCase().includes(q)
   })
+  const visibleSkills = skillsSnap.skills.filter(item => {
+    if (!q) return true
+    return `${item.name} ${item.slug} ${item.description} ${item.source}`.toLowerCase().includes(q)
+  })
+  const totalCount = sectionTab === 'plugins'
+    ? visibleBuiltins.length + visibleCustom.length
+    : sectionTab === 'skills'
+      ? visibleSkills.length
+      : skillsSnap.marketplaces.reduce((sum, m) => sum + m.items.length, 0)
 
   return <div className="module-page">
     <header className="module-header">
       <div>
-        <div className="module-title-row"><h1>{t('plugins.title')}</h1><Badge>{`${visibleBuiltins.length + visibleCustom.length}`}</Badge></div>
+        <div className="module-title-row"><h1>{t('plugins.title')}</h1><Badge>{`${totalCount}`}</Badge></div>
         <p className="muted">{t('plugins.subtitle')}</p>
       </div>
-      <Button variant="primary" disabled={working} onClick={() => setImporting(true)}><Icon name="plus" />{t('plugins.importBtn')}</Button>
+      <div className="module-card-actions">
+        <RadixMenu.Root>
+          <RadixMenu.Trigger asChild>
+            <Button variant="primary" disabled={working}><Icon name="plus" />{t('plugins.addMenu')}<Icon name="down" /></Button>
+          </RadixMenu.Trigger>
+          <RadixMenu.Portal>
+            <RadixMenu.Content className="ui-popover composer-menu" side="bottom" align="end" sideOffset={6}>
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => setCreatingPlugin(true)}>
+                <Icon name="plugins" /><span>{t('plugins.createPlugin')}</span>
+              </RadixMenu.Item>
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={openNewSkill}>
+                <Icon name="memory" /><span>{t('plugins.createSkill')}</span>
+              </RadixMenu.Item>
+              <RadixMenu.Separator className="ui-menu-sep" />
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => void importLocal('import_local_file')}>
+                <Icon name="paperclip" /><span>{t('plugins.importLocalFile')}</span>
+              </RadixMenu.Item>
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => void importLocal('import_local_folder')}>
+                <Icon name="folder" /><span>{t('plugins.importLocalFolder')}</span>
+              </RadixMenu.Item>
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => setImportingMcp(true)}>
+                <Icon name="extensions" /><span>{t('plugins.importMcpConfig')}</span>
+              </RadixMenu.Item>
+              <RadixMenu.Separator className="ui-menu-sep" />
+              <RadixMenu.Item className="ui-menu-item composer-menu-item" onSelect={() => setAddingMarket(true)}>
+                <Icon name="globe" /><span>{t('plugins.marketAdd')}</span>
+              </RadixMenu.Item>
+            </RadixMenu.Content>
+          </RadixMenu.Portal>
+        </RadixMenu.Root>
+      </div>
     </header>
     <div className="module-controls">
+      <SegmentedControl label={t('plugins.title')} value={sectionTab}
+        onValueChange={v => setSectionTab(v as 'plugins' | 'skills' | 'marketplace')}
+        options={[
+          { value: 'plugins', label: `${t('plugins.tabPlugins')} (${builtinPluginSpecs.length + snapshot.custom.length})` },
+          { value: 'skills', label: `${t('plugins.tabSkills')} (${skillsSnap.skills.length})` },
+          { value: 'marketplace', label: `${t('plugins.tabMarketplace')} (${skillsSnap.marketplaces.length})` },
+        ]} />
       <SearchInput aria-label={t('plugins.search')} placeholder={t('plugins.search')} value={query} onChange={event => setQuery(event.target.value)} />
-      <SegmentedControl label={t('plugins.title')} value={tab} onValueChange={v => setTab(v as 'enabled' | 'explore')}
-        options={[{ value: 'enabled', label: t('plugins.tabEnabled') }, { value: 'explore', label: t('plugins.tabExplore') }]} />
+      {sectionTab === 'plugins' && <SegmentedControl label={t('plugins.tabEnabled')} value={pluginFilter}
+        onValueChange={v => setPluginFilter(v as 'all' | 'enabled')}
+        options={[{ value: 'all', label: t('plugins.tabExplore') }, { value: 'enabled', label: t('plugins.tabEnabled') }]} />}
     </div>
     {notice && <p className="setting-notice" role="status">{notice}</p>}
-    <div className="module-grid">
+
+    {sectionTab === 'plugins' && <div className="module-grid">
       {visibleBuiltins.map(item => {
         const enabled = Boolean(snapshot.builtin_enabled[item.id])
         return <article key={item.id} className="module-card">
@@ -611,28 +967,175 @@ function PluginsView({
           <span className="module-card-icon"><Icon name="plugins" /></span>
           <div className="module-card-titles">
             <strong>{item.name}</strong>
-            <small className="muted">{item.category}</small>
+            <small className="muted">{`${item.category}${item.alias ? ` · @${item.alias}` : ''}`}</small>
           </div>
           <Switch aria-label={item.name} checked={item.enabled} disabled={working}
             onCheckedChange={checked => void togglePlugin(item.id, checked)} />
         </div>
         <p className="module-card-desc">{item.description}</p>
         <div className="module-card-foot">
-          <Badge>{t('plugins.statusCustom')}</Badge>
+          <Badge>{item.source || t('plugins.statusCustom')}</Badge>
           <div className="module-card-actions">
             {item.enabled && <Button variant="soft" onClick={() => setActiveTool({ id: item.id, custom: item })}>{t('plugins.openTool')}</Button>}
             <Button variant="ghost" disabled={working} onClick={() => void removeCustom(item.id)}>{t('common.delete')}</Button>
           </div>
         </div>
       </article>)}
-    </div>
-    {importing && <Dialog open title={t('plugins.importTitle')} description={t('plugins.importDesc')} onOpenChange={open => { if (!open) setImporting(false) }}
-      actions={<><Button onClick={() => setImporting(false)}>{t('common.cancel')}</Button>
-        {native && <Button disabled={working} onClick={() => void importFromFile()}>{t('plugins.importFile')}</Button>}
-        <Button variant="primary" disabled={working || !importJson.trim()} onClick={() => void importFromText()}>{t('common.confirm')}</Button></>}>
-      <Textarea rows={7} placeholder={'{\n  "name": "PR 审阅模板",\n  "description": "按安全与回归清单检查补丁",\n  "category": "开发",\n  "system_instruction": "按安全性、边界与测试覆盖三栏输出。",\n  "prompt_template": "请审阅以下改动："\n}'}
-        value={importJson} onChange={event => setImportJson(event.target.value)} />
+    </div>}
+
+    {sectionTab === 'skills' && (visibleSkills.length === 0
+      ? <div className="module-empty">{t('plugins.skillsEmpty')}</div>
+      : <div className="module-grid">
+        {visibleSkills.map(skill => <article key={skill.id} className="module-card">
+          <div className="module-card-head">
+            <span className="module-card-icon"><Icon name="memory" /></span>
+            <div className="module-card-titles">
+              <strong>{skill.name}</strong>
+              <small className="muted">{`@${skill.slug} · ${skill.file_path}`}</small>
+            </div>
+            <Switch aria-label={skill.name} checked={skill.enabled} disabled={working}
+              onCheckedChange={checked => void toggleSkill(skill.id, checked)} />
+          </div>
+          <p className="module-card-desc">{skill.description}</p>
+          <div className="module-card-foot">
+            <Badge>{skill.source}</Badge>
+            <div className="module-card-actions">
+              <Button variant="ghost" disabled={working} onClick={() => openEditSkill(skill)}>{t('common.edit')}</Button>
+              <Button variant="ghost" disabled={working} onClick={() => void deleteSkill(skill.id)}>{t('common.delete')}</Button>
+            </div>
+          </div>
+        </article>)}
+      </div>)}
+
+    {sectionTab === 'marketplace' && <div className="module-stack">
+      <div className="market-add-bar">
+        <Input aria-label={t('plugins.marketRepoPlaceholder')} placeholder={t('plugins.marketRepoPlaceholder')}
+          value={marketInput} disabled={working} onChange={event => setMarketInput(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void addMarketplace(marketInput) } }} />
+        <Button variant="primary" disabled={working || !marketInput.trim()} onClick={() => void addMarketplace(marketInput)}>
+          <Icon name="plus" />{t('plugins.marketAdd')}
+        </Button>
+      </div>
+      {skillsSnap.marketplaces.length === 0 ? <div className="module-empty">{t('plugins.marketEmpty')}</div>
+        : skillsSnap.marketplaces.map(mkt => {
+          const items = mkt.items.filter(it => !q || `${it.name} ${it.slug} ${it.description} ${it.category}`.toLowerCase().includes(q))
+          return <section key={mkt.repo} className="module-group">
+            <div className="market-card-head">
+              <div>
+                <strong>{mkt.title}</strong>{' '}
+                <small className="muted">{`${mkt.repo} (${mkt.branch}) · ${mkt.items.length}`}</small>
+                <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>{mkt.description}</p>
+              </div>
+              <div className="module-card-actions">
+                <Button variant="soft" disabled={working} onClick={() => void refreshMarketplace(mkt.repo)}>{t('plugins.marketRefresh')}</Button>
+                <Button variant="ghost" disabled={working} onClick={() => void removeMarketplace(mkt.repo)}>{t('common.delete')}</Button>
+              </div>
+            </div>
+            {items.length === 0 ? <div className="module-empty">{isEn ? 'No matching items in this repository.' : '该仓库中未发现匹配项。'}</div>
+              : <div className="module-grid">
+                {items.map(it => <article key={it.id} className="module-card">
+                  <div className="module-card-head">
+                    <span className="module-card-icon"><Icon name={it.kind === 'skill' ? 'memory' : 'plugins'} /></span>
+                    <div className="module-card-titles">
+                      <strong>{it.name}</strong>
+                      <small className="muted">{it.source_path}</small>
+                    </div>
+                    <Badge>{it.kind === 'skill' ? t('mention.typeSkill') : t('mention.typePlugin')}</Badge>
+                  </div>
+                  <p className="module-card-desc">{it.description}</p>
+                  <div className="module-card-foot">
+                    <Badge>{it.format || it.category}</Badge>
+                    <Button variant="primary" disabled={working}
+                      onClick={() => void installMarketItem(mkt.repo, mkt.branch, it.kind, it.source_path)}>
+                      {t('plugins.marketInstall')}
+                    </Button>
+                  </div>
+                </article>)}
+              </div>}
+          </section>
+        })}
+    </div>}
+
+    {creatingPlugin && <Dialog open title={t('plugins.createPluginTitle')} description={t('plugins.createPluginDesc')}
+      onOpenChange={open => { if (!open) setCreatingPlugin(false) }}
+      actions={<><Button onClick={() => setCreatingPlugin(false)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !pName.trim() || !pDesc.trim() || !pSysInstr.trim()} onClick={() => void createCustomPlugin()}>{t('common.save')}</Button></>}>
+      <div className="memory-editor-form">
+        <label className="memory-field"><span>{t('plugins.pluginName')}</span>
+          <Input value={pName} maxLength={64} placeholder={isEn ? 'e.g. PR Security Checklist' : '例如：PR 安全审阅清单'} onChange={e => setPName(e.target.value)} />
+        </label>
+        <div className="module-row-inline">
+          <label className="memory-field" style={{ flex: 1 }}><span>{t('plugins.pluginAlias')}</span>
+            <Input value={pAlias} maxLength={32} placeholder="pr-sec" onChange={e => setPAlias(e.target.value)} />
+          </label>
+          <label className="memory-field" style={{ flex: 1 }}><span>{t('plugins.pluginCategory')}</span>
+            <Input value={pCategory} maxLength={32} placeholder={isEn ? 'Developer' : '开发效率'} onChange={e => setPCategory(e.target.value)} />
+          </label>
+        </div>
+        <label className="memory-field"><span>{t('plugins.pluginDesc')}</span>
+          <Input value={pDesc} maxLength={200} placeholder={isEn ? 'Short description of what this plugin does' : '简短说明该插件的作用'} onChange={e => setPDesc(e.target.value)} />
+        </label>
+        <label className="memory-field"><span>{t('plugins.pluginSysInstr')}</span>
+          <Textarea rows={4} maxLength={2000} placeholder={isEn ? 'System instructions injected when called via @' : '通过 @ 唤起时注入本轮的系统指令…'} value={pSysInstr} onChange={e => setPSysInstr(e.target.value)} />
+        </label>
+        <label className="memory-field"><span>{t('plugins.pluginPromptTpl')}</span>
+          <Input value={pPromptTpl} maxLength={500} placeholder={isEn ? 'Optional draft prefix…' : '可选：唤起时附带的提问前缀…'} onChange={e => setPPromptTpl(e.target.value)} />
+        </label>
+      </div>
     </Dialog>}
+
+    {skillModal && <Dialog open title={skillModal === 'new' ? t('plugins.createSkillTitle') : t('plugins.editSkillTitle')} description={t('plugins.createSkillDesc')}
+      onOpenChange={open => { if (!open) setSkillModal(null) }}
+      actions={<><Button onClick={() => setSkillModal(null)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || (skillInputMode === 'paste' ? !sRawMd.trim() : (!sName.trim() || !sDesc.trim() || !sBody.trim()))}
+          onClick={() => void saveSkill()}>{t('common.save')}</Button></>}>
+      <div className="memory-editor-form">
+        {skillModal === 'new' && <SegmentedControl label={t('plugins.createSkillTitle')} value={skillInputMode}
+          onValueChange={v => setSkillInputMode(v as 'form' | 'paste')}
+          options={[
+            { value: 'form', label: isEn ? 'Structured Form' : '表单创建' },
+            { value: 'paste', label: t('plugins.pasteSkillMd') },
+          ]} />}
+        {skillModal === 'new' && skillInputMode === 'paste' ? <Textarea rows={9}
+          placeholder={'---\nname: rust-audit\ndescription: Audit Rust code for safety and error handling\n---\n\n# Checklist\n1. Avoid unwrap() in production paths.\n2. Check integer overflow and bounds.'}
+          value={sRawMd} onChange={e => setSRawMd(e.target.value)} />
+          : <>
+            <div className="module-row-inline">
+              <label className="memory-field" style={{ flex: 1 }}><span>{t('plugins.skillName')}</span>
+                <Input value={sName} maxLength={80} placeholder="e.g. Rust Safety Audit" onChange={e => setSName(e.target.value)} />
+              </label>
+              {skillModal === 'new' && <label className="memory-field" style={{ flex: 1 }}><span>{t('plugins.skillSlug')}</span>
+                <Input value={sSlug} maxLength={48} placeholder="rust-safety-audit" onChange={e => setSSlug(e.target.value)} />
+              </label>}
+            </div>
+            <label className="memory-field"><span>{t('plugins.skillDesc')}</span>
+              <Input value={sDesc} maxLength={280} placeholder={isEn ? 'When and how to use this skill' : '描述该技能的适用场景与效果'} onChange={e => setSDesc(e.target.value)} />
+            </label>
+            <label className="memory-field"><span>{t('plugins.skillBody')}</span>
+              <Textarea rows={7} maxLength={16000} placeholder={isEn ? '# Steps\n1. Inspect...' : '# 执行步骤\n1. 检查边界条件与错误处理…'} value={sBody} onChange={e => setSBody(e.target.value)} />
+            </label>
+          </>}
+      </div>
+    </Dialog>}
+
+    {addingMarket && <Dialog open title={t('plugins.marketAdd')} description={t('plugins.marketAddDesc')}
+      onOpenChange={open => { if (!open) setAddingMarket(false) }}
+      actions={<><Button onClick={() => setAddingMarket(false)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !marketInput.trim()} onClick={() => void addMarketplace(marketInput)}>{t('common.add')}</Button></>}>
+      <Input aria-label={t('plugins.marketRepoPlaceholder')} placeholder={t('plugins.marketRepoPlaceholder')}
+        value={marketInput} onChange={e => setMarketInput(e.target.value)} />
+    </Dialog>}
+
+    {importingJson && <Dialog open title={t('plugins.importTitle')} description={t('plugins.importDesc')}
+      onOpenChange={open => { if (!open) setImportingJson(false) }}
+      actions={<><Button onClick={() => setImportingJson(false)}>{t('common.cancel')}</Button>
+        <Button variant="primary" disabled={working || !importJsonText.trim()} onClick={() => void importFromText()}>{t('common.confirm')}</Button></>}>
+      <Textarea rows={7} placeholder={'{\n  "name": "PR 审阅模板",\n  "alias": "pr-check",\n  "description": "按安全与回归清单检查补丁",\n  "category": "开发",\n  "system_instruction": "按安全性、边界与测试覆盖三栏输出。",\n  "prompt_template": "请审阅以下改动："\n}'}
+        value={importJsonText} onChange={event => setImportJsonText(event.target.value)} />
+    </Dialog>}
+
+    <McpImportDialog open={importingMcp} working={working} onClose={() => setImportingMcp(false)} onImport={importMcpConfigText} />
+
     <PluginToolDialog key={activeTool?.id ?? 'closed'} toolId={activeTool?.id ?? null} customPlugin={activeTool?.custom ?? null} activeProject={activeProject}
       onClose={() => setActiveTool(null)} onSendToChat={onActivatePluginContext} />
   </div>
@@ -938,6 +1441,7 @@ function ExtensionsView({
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
   const [addingMcp, setAddingMcp] = useState(false)
+  const [importingMcp, setImportingMcp] = useState(false)
   const [mcpName, setMcpName] = useState('')
   const [mcpExe, setMcpExe] = useState('')
   const [mcpArgs, setMcpArgs] = useState('')
@@ -1019,6 +1523,7 @@ function ExtensionsView({
       </div>
       <div className="module-card-actions">
         <Button variant="ghost" disabled={working} onClick={() => void reload()}>{t('extensions.refresh')}</Button>
+        <Button variant="soft" disabled={working} onClick={() => setImportingMcp(true)}>{t('plugins.importMcpConfig')}</Button>
         <Button variant="primary" disabled={working} onClick={() => setAddingMcp(true)}><Icon name="plus" />{t('extensions.addMcp')}</Button>
       </div>
     </header>
@@ -1082,20 +1587,28 @@ function ExtensionsView({
             <span className="module-card-icon"><Icon name="extensions" /></span>
             <div className="module-card-titles">
               <strong>{srv.name}</strong>
-              <small className="muted" title={srv.executable}>{srv.executable}</small>
+              <small className="muted" title={srv.executable}>{`${srv.executable}${srv.args.length ? ` ${srv.args.join(' ')}` : ''}`}</small>
             </div>
-            <Switch aria-label={srv.name} checked={srv.enabled} disabled={working}
-              onCheckedChange={enabled => void applyAction({ kind: 'set_mcp_enabled', id: srv.id, enabled })} />
+            {srv.pending_review
+              ? <Badge>{t('plugins.mcpPendingBadge')}</Badge>
+              : <Switch aria-label={srv.name} checked={srv.enabled} disabled={working}
+                onCheckedChange={enabled => void applyAction({ kind: 'set_mcp_enabled', id: srv.id, enabled })} />}
           </div>
           <p className="module-card-desc">
-            {srv.tools.length > 0
-              ? `${isEn ? 'Discovered tools' : '已发现工具'} (${srv.tools.length}): ${srv.tools.map(tl => tl.name).join(', ')}`
-              : (isEn ? 'Click Test & Discover Tools to inspect capabilities via JSON-RPC 2.0 stdio.' : '点击「测试并发现工具」通过 JSON-RPC 2.0 stdio 读取工具清单。')}
+            {srv.pending_review
+              ? (isEn
+                ? `Imported (${srv.source ?? 'config'}): review command & arguments carefully before enabling.`
+                : `导入自 ${srv.source ?? '配置文件'}：请核对上方命令与参数确认安全后，再点击「确认启用」。`)
+              : srv.tools.length > 0
+                ? `${isEn ? 'Discovered tools' : '已发现工具'} (${srv.tools.length}): ${srv.tools.map(tl => tl.name).join(', ')}`
+                : (isEn ? 'Click Test & Discover Tools to inspect capabilities via JSON-RPC 2.0 stdio.' : '点击「测试并发现工具」通过 JSON-RPC 2.0 stdio 读取工具清单。')}
           </p>
           <div className="module-card-foot">
-            <Badge>{srv.last_status === 'connected' ? t('extensions.statusRunning') : (srv.last_status ?? (isEn ? 'Not tested' : '未测试'))}</Badge>
+            <Badge>{srv.pending_review ? t('plugins.mcpPendingBadge') : (srv.last_status === 'connected' ? t('extensions.statusRunning') : (srv.last_status ?? (isEn ? 'Not tested' : '未测试')))}</Badge>
             <div className="module-card-actions">
-              <Button variant="soft" disabled={working || !native} onClick={() => void applyAction({ kind: 'test_mcp_server', id: srv.id })}>{t('extensions.mcpTest')}</Button>
+              {srv.pending_review
+                ? <Button variant="primary" disabled={working} onClick={() => void applyAction({ kind: 'approve_pending_mcp', id: srv.id }, isEn ? 'MCP server approved and enabled.' : '已核验并启用 MCP 服务。')}>{t('plugins.mcpApproveEnable')}</Button>
+                : <Button variant="soft" disabled={working || !native} onClick={() => void applyAction({ kind: 'test_mcp_server', id: srv.id })}>{t('extensions.mcpTest')}</Button>}
               <Button variant="ghost" disabled={working} onClick={() => void applyAction({ kind: 'remove_mcp_server', id: srv.id })}>{t('common.delete')}</Button>
             </div>
           </div>
@@ -1192,6 +1705,10 @@ function ExtensionsView({
         </label>
       </div>
     </Dialog>}
+    <McpImportDialog open={importingMcp} working={working} onClose={() => setImportingMcp(false)}
+      onImport={async text => {
+        await applyAction({ kind: 'import_mcp_config', config_text: text }, isEn ? 'MCP config imported (pending review).' : '已导入 MCP 配置（待审核，核对后点击「确认启用」）。')
+      }} />
   </div>
 }
 
@@ -1202,6 +1719,9 @@ export function WorkspaceModule({
   onEnterProject,
   pluginSnapshot,
   onPluginSnapshot,
+  skillsSnapshot,
+  onSkillsSnapshot,
+  onExtensionsRefresh,
   onActivatePluginContext,
   activeProject,
   scheduleSnapshot,
@@ -1217,6 +1737,7 @@ export function WorkspaceModule({
       return <ProjectsView externalSnapshot={projectSnapshot} onSnapshot={onProjectSnapshot} onEnterProject={onEnterProject} />
     case 'plugins':
       return <PluginsView externalSnapshot={pluginSnapshot} onSnapshot={onPluginSnapshot}
+        externalSkills={skillsSnapshot} onSkillsSnapshot={onSkillsSnapshot} onExtensionsRefresh={onExtensionsRefresh}
         onActivatePluginContext={onActivatePluginContext} activeProject={activeProject} />
     case 'schedules':
       return <SchedulesView externalSnapshot={scheduleSnapshot} onSnapshot={onScheduleSnapshot}

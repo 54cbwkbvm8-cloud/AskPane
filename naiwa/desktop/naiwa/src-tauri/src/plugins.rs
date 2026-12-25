@@ -28,10 +28,14 @@ pub struct PluginStore(Mutex<()>);
 pub struct CustomPlugin {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub alias: String,
     pub description: String,
     pub category: String,
     pub system_instruction: String,
     pub prompt_template: String,
+    #[serde(default)]
+    pub source: String,
     pub enabled: bool,
     pub created_at: u64,
 }
@@ -40,6 +44,8 @@ pub struct CustomPlugin {
 #[serde(deny_unknown_fields)]
 struct DeclarativePluginImport {
     name: String,
+    #[serde(default)]
+    alias: Option<String>,
     description: String,
     #[serde(default)]
     category: Option<String>,
@@ -110,6 +116,17 @@ pub enum PluginAction {
     SetEnabled {
         id: String,
         enabled: bool,
+    },
+    CreateCustom {
+        name: String,
+        #[serde(default)]
+        alias: String,
+        description: String,
+        #[serde(default)]
+        category: String,
+        system_instruction: String,
+        #[serde(default)]
+        prompt_template: String,
     },
     ImportDeclarative {
         json_text: String,
@@ -209,20 +226,53 @@ fn clean_block(raw: &str, max_bytes: usize, required: bool) -> Result<String, Er
     Ok(trimmed.to_owned())
 }
 
-fn parse_import(json_text: &str, existing: &[CustomPlugin]) -> Result<CustomPlugin, Error> {
-    if json_text.len() > 16 * 1024 {
-        return Err(Error::BadInput);
+fn clean_alias(raw: &str, fallback_name: &str) -> String {
+    let source = if raw.trim().is_empty() {
+        fallback_name
+    } else {
+        raw
+    };
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in source.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.chars().count() >= 32 {
+            break;
+        }
     }
-    let parsed: DeclarativePluginImport =
-        serde_json::from_str(json_text).map_err(|_| Error::BadInput)?;
-    let name = clean_line(&parsed.name, 64)?;
-    let description = clean_line(&parsed.description, 200)?;
-    let category = match parsed.category {
-        Some(cat) if !cat.trim().is_empty() => clean_line(&cat, 32)?,
+    let trimmed = out.trim_matches('-').to_owned();
+    if trimmed.is_empty() {
+        "plugin".to_owned()
+    } else {
+        trimmed
+    }
+}
+
+fn build_custom_plugin(
+    name_raw: &str,
+    alias_raw: &str,
+    desc_raw: &str,
+    cat_raw: Option<&str>,
+    sys_raw: &str,
+    prompt_raw: &str,
+    source: &str,
+    existing: &[CustomPlugin],
+) -> Result<CustomPlugin, Error> {
+    let name = clean_line(name_raw, 64)?;
+    let description = clean_line(desc_raw, 200)?;
+    let category = match cat_raw {
+        Some(cat) if !cat.trim().is_empty() => clean_line(cat, 32)?,
         _ => "声明式模板".to_owned(),
     };
-    let system_instruction = clean_block(&parsed.system_instruction, MAX_INSTRUCTION_BYTES, true)?;
-    let prompt_template = clean_block(&parsed.prompt_template, MAX_PROMPT_BYTES, false)?;
+    let system_instruction = clean_block(sys_raw, MAX_INSTRUCTION_BYTES, true)?;
+    let prompt_template = clean_block(prompt_raw, MAX_PROMPT_BYTES, false)?;
+    let alias = clean_alias(alias_raw, &name);
     let now = now_ms();
     let mut seq = 0u64;
     let id = loop {
@@ -235,13 +285,69 @@ fn parse_import(json_text: &str, existing: &[CustomPlugin]) -> Result<CustomPlug
     Ok(CustomPlugin {
         id,
         name,
+        alias,
         description,
         category,
         system_instruction,
         prompt_template,
+        source: source.chars().take(120).collect(),
         enabled: true,
         created_at: now,
     })
+}
+
+fn parse_import(json_text: &str, existing: &[CustomPlugin]) -> Result<CustomPlugin, Error> {
+    if json_text.len() > 16 * 1024 {
+        return Err(Error::BadInput);
+    }
+    let parsed: DeclarativePluginImport =
+        serde_json::from_str(json_text).map_err(|_| Error::BadInput)?;
+    build_custom_plugin(
+        &parsed.name,
+        parsed.alias.as_deref().unwrap_or(""),
+        &parsed.description,
+        parsed.category.as_deref(),
+        &parsed.system_instruction,
+        &parsed.prompt_template,
+        "import",
+        existing,
+    )
+}
+
+impl PluginStore {
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_custom_plugin(
+        &self,
+        app: &AppHandle,
+        name: &str,
+        alias: &str,
+        description: &str,
+        category: &str,
+        system_instruction: &str,
+        prompt_template: &str,
+        source: &str,
+    ) -> Result<PluginSnapshot, Error> {
+        let _guard = self.0.lock().map_err(|_| Error::Io)?;
+        let path = store_path(app)?;
+        let mut snap = read_snapshot(&path)?;
+        if snap.custom.len() >= MAX_CUSTOM_PLUGINS {
+            return Err(Error::BadInput);
+        }
+        let plugin = build_custom_plugin(
+            name,
+            alias,
+            description,
+            Some(category),
+            system_instruction,
+            prompt_template,
+            source,
+            &snap.custom,
+        )?;
+        snap.custom.retain(|item| item.name != plugin.name);
+        snap.custom.insert(0, plugin);
+        write_snapshot(&path, &snap)?;
+        Ok(snap)
+    }
 }
 
 pub fn format_citation_local(raw_text: &str, style: &str) -> Result<CitationResult, Error> {
@@ -536,6 +642,32 @@ fn mutate_snapshot(path: &Path, action: PluginAction) -> Result<PluginSnapshot, 
             write_snapshot(path, &snap)?;
             Ok(snap)
         }
+        PluginAction::CreateCustom {
+            name,
+            alias,
+            description,
+            category,
+            system_instruction,
+            prompt_template,
+        } => {
+            let mut snap = read_snapshot(path)?;
+            if snap.custom.len() >= MAX_CUSTOM_PLUGINS {
+                return Err(Error::BadInput);
+            }
+            let plugin = build_custom_plugin(
+                &name,
+                &alias,
+                &description,
+                Some(&category),
+                &system_instruction,
+                &prompt_template,
+                "custom",
+                &snap.custom,
+            )?;
+            snap.custom.insert(0, plugin);
+            write_snapshot(path, &snap)?;
+            Ok(snap)
+        }
         PluginAction::ImportDeclarative { json_text } => {
             let mut snap = read_snapshot(path)?;
             if snap.custom.len() >= MAX_CUSTOM_PLUGINS {
@@ -579,6 +711,7 @@ pub async fn plugins_manage(
     match action {
         PluginAction::Read
         | PluginAction::SetEnabled { .. }
+        | PluginAction::CreateCustom { .. }
         | PluginAction::ImportDeclarative { .. }
         | PluginAction::RemoveCustom { .. } => {
             let _guard = store.0.lock().map_err(|_| Error::Io)?;

@@ -284,7 +284,43 @@ h2 { margin: 20px 0 8px; font-size: 16px; font-weight: 640; }
 @container (max-width: 510px) {
   .composer-region { --pane-inset: 14px; }
 }
-.composer { display: grid; gap: 2px; background: var(--app-panel); border: 1px solid var(--app-edge); box-shadow: 0 2px 8px #00000009; border-radius: var(--radius-panel); padding: 7px 9px; }
+.composer { position: relative; display: grid; gap: 2px; background: var(--app-panel); border: 1px solid var(--app-edge); box-shadow: 0 2px 8px #00000009; border-radius: var(--radius-panel); padding: 7px 9px; }
+.mention-popover {
+  position: absolute; inset: auto 0 calc(100% + 8px) 0; z-index: 30;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  max-height: 280px; overflow-y: auto;
+  border-radius: var(--radius-panel); border: 1px solid var(--app-edge);
+  background: var(--app-panel); box-shadow: var(--app-shadow);
+  animation: surface-in var(--ui-fade) var(--ui-ease) both;
+}
+.mention-popover-head { padding: 4px 8px 5px; font-size: 11px; color: var(--app-muted); }
+.mention-empty { padding: 12px 10px; font-size: 12px; color: var(--app-muted); text-align: center; }
+.mention-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--app-text); text-align: left; cursor: pointer;
+}
+.mention-item:hover, .mention-item.is-active { background: var(--app-hover); }
+.mention-item > svg { width: 15px; height: 15px; color: var(--app-muted); flex: none; }
+.mention-item-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.mention-item-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.mention-item-title strong { font-size: 12.5px; font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item-copy small { font-size: 11.5px; color: var(--app-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-chip {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px;
+  padding: 2px 5px 2px 7px; border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--app-focus) 45%, var(--app-edge));
+  background: var(--app-well); color: var(--app-text);
+  animation: surface-in var(--ui-fade) var(--ui-ease) both;
+}
+.mention-chip > svg { width: 13px; height: 13px; color: var(--app-muted); flex: none; }
+.mention-chip strong { font-size: 12px; font-weight: 600; }
+.mention-chip small { font-size: 10.5px; color: var(--app-muted); }
+.mention-chip .ui-button { width: 20px; min-height: 20px; padding: 0; }
+.market-add-bar { display: flex; align-items: center; gap: 8px; }
+.market-add-bar .ui-field { flex: 1; }
+.market-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.ui-menu-sep { height: 1px; background: var(--app-edge); margin: 4px 6px; }
 .composer:focus-within { border-color: var(--app-focus); }
 .composer textarea.ui-field { width: 100%; min-block-size: 36px; max-block-size: min(142px, 30dvh); resize: none; border: 0; padding: 7px 6px; background: transparent; transition: height var(--ui-transition) var(--ui-ease); }
 .composer textarea:focus { outline: 0; }

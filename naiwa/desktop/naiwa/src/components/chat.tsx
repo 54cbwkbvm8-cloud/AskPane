@@ -1,10 +1,11 @@
 import { DropdownMenu as RadixMenu } from 'radix-ui'
-import { lazy, memo, Suspense, useLayoutEffect, useRef, type FormEvent, type ReactNode, type Ref } from 'react'
+import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useI18n } from '../design/i18n'
 import { officialProviders, providerForKnownModel, type ProviderModelOption } from '../design/providers'
 import type { AiProvider, ProviderCredentials, ThinkingEffort } from '../desktop/api'
 import type { AgentPermission } from '../state/agent'
 import type { Message } from '../state/conversation'
+import { extractAtMention, filterMentionCandidates, type AttachedMention, type MentionCandidate } from '../state/skills'
 import { Avatar, Button, IconButton, Textarea } from './ui/controls'
 import { LoadingIndicator } from './ui/status'
 import { Tooltip } from './ui/surfaces'
@@ -169,6 +170,10 @@ type ComposerProps = {
   thinkingPending?: boolean
   thinkingSupported?: boolean
   onThinkingChange?: (effort: ThinkingEffort) => void
+  mentionCandidates?: MentionCandidate[]
+  attachedMentions?: AttachedMention[]
+  onSelectMention?: (candidate: MentionCandidate) => void
+  onRemoveMention?: (id: string) => void
 }
 
 function PendingTool({ label, icon }: { label: string; icon: IconName }) {
@@ -177,10 +182,40 @@ function PendingTool({ label, icon }: { label: string; icon: IconName }) {
 
 export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onStop, onIntent, onVoice, onAttachments, onCapture, hasAttachments, editor, children,
   composerMode = 'chat', onComposerModeChange, localPermission = 'ask', cloudPermission = 'ask', onPermissionSelect, selectedModel, activeModel, activeProvider = 'deepseek', credentials, compatibleOrigin, modelPending = false, onModelSelect, onManageModels,
-  thinkingEffort = 'off', thinkingPending = false, thinkingSupported = true, onThinkingChange }: ComposerProps) {
+  thinkingEffort = 'off', thinkingPending = false, thinkingSupported = true, onThinkingChange,
+  mentionCandidates = [], attachedMentions = [], onSelectMention, onRemoveMention }: ComposerProps) {
   const { t, isEn } = useI18n()
   const form = useRef<HTMLFormElement>(null)
   const composing = useRef(false)
+  const [caretPos, setCaretPos] = useState<number | undefined>(undefined)
+  const [mentionDismissedFor, setMentionDismissedFor] = useState<string | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
+
+  const activeMention = useMemo(() => {
+    if (!onSelectMention || busy) return null
+    const parsed = extractAtMention(draft, caretPos)
+    if (!parsed) return null
+    if (mentionDismissedFor === `${parsed.start}:${parsed.query}`) return null
+    return parsed
+  }, [draft, caretPos, onSelectMention, busy, mentionDismissedFor])
+
+  const filteredMentions = useMemo(
+    () => (activeMention ? filterMentionCandidates(mentionCandidates, activeMention.query) : []),
+    [activeMention, mentionCandidates],
+  )
+  const safeMentionIdx = filteredMentions.length > 0 ? Math.min(mentionIndex, filteredMentions.length - 1) : 0
+
+  function pickMention(candidate: MentionCandidate) {
+    if (!activeMention || !onSelectMention) return
+    const before = draft.slice(0, activeMention.start)
+    const after = draft.slice(activeMention.end)
+    const nextDraft = `${before}${after.replace(/^\s+/, '')}`
+    onDraft(nextDraft)
+    setCaretPos(before.length)
+    setMentionDismissedFor(null)
+    setMentionIndex(0)
+    onSelectMention(candidate)
+  }
   useLayoutEffect(() => {
     const input = form.current?.querySelector('textarea')
     if (!input) return
@@ -236,10 +271,70 @@ export function Composer({ draft, busy, stopping, invalid, onDraft, onSend, onSt
   const effectiveThinking = thinkingSupported ? activeThinking : thinkingChoices[0]
 
   return <form ref={form} className="composer column" onSubmit={onSend}>
-    {children && <div className="composer-extras">{children}</div>}
+    {activeMention && <div className="mention-popover" role="listbox" aria-label={t('mention.header')}>
+      <div className="mention-popover-head">{t('mention.header')}</div>
+      {filteredMentions.length === 0 ? <div className="mention-empty">{t('mention.empty')}</div>
+        : filteredMentions.slice(0, 8).map((item, idx) => <button key={item.id} type="button" role="option"
+          aria-selected={idx === safeMentionIdx}
+          className={`mention-item${idx === safeMentionIdx ? ' is-active' : ''}`}
+          onMouseDown={event => event.preventDefault()}
+          onMouseEnter={() => setMentionIndex(idx)}
+          onClick={() => pickMention(item)}>
+          <Icon name={item.icon} />
+          <span className="mention-item-copy">
+            <span className="mention-item-title">
+              <strong>{`@${item.name}`}</strong>
+              <span className="composer-preview-pill">{item.kind === 'skill' ? t('mention.typeSkill') : t('mention.typePlugin')}</span>
+            </span>
+            <small>{item.description}</small>
+          </span>
+        </button>)}
+    </div>}
+    {(children || attachedMentions.length > 0) && <div className="composer-extras">
+      {attachedMentions.map(item => <span key={item.id} className="mention-chip">
+        <Icon name={item.kind === 'skill' ? 'memory' : 'plugins'} />
+        <strong>{`@${item.name}`}</strong>
+        <small>{item.kind === 'skill' ? t('mention.typeSkill') : t('mention.typePlugin')}</small>
+        {onRemoveMention && <IconButton type="button" aria-label={t('mention.removeAria', { name: item.name })} onClick={() => onRemoveMention(item.id)}><Icon name="close" /></IconButton>}
+      </span>)}
+      {children}
+    </div>}
     <Textarea ref={editor} aria-label={t('chat.inputPlaceholder')} placeholder={t('chat.inputPlaceholder')} rows={1} maxLength={2000} aria-invalid={invalid}
-      value={draft} onPointerDown={onIntent} onChange={event => onDraft(event.target.value)} onCompositionStart={() => { composing.current = true }}
+      value={draft} onPointerDown={onIntent}
+      onChange={event => {
+        setMentionDismissedFor(null)
+        setMentionIndex(0)
+        setCaretPos(event.target.selectionStart ?? event.target.value.length)
+        onDraft(event.target.value)
+      }}
+      onSelect={event => setCaretPos(event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
+      onCompositionStart={() => { composing.current = true }}
       onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
+        if (activeMention) {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            setMentionDismissedFor(`${activeMention.start}:${activeMention.query}`)
+            return
+          }
+          if (filteredMentions.length > 0) {
+            if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              setMentionIndex(i => (i + 1) % Math.min(filteredMentions.length, 8))
+              return
+            }
+            if (event.key === 'ArrowUp') {
+              event.preventDefault()
+              const count = Math.min(filteredMentions.length, 8)
+              setMentionIndex(i => (i - 1 + count) % count)
+              return
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !composing.current) {
+              event.preventDefault()
+              pickMention(filteredMentions[safeMentionIdx])
+              return
+            }
+          }
+        }
         if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
         event.preventDefault()
         if (!busy && !stopping && !invalid && (draft.trim() || hasAttachments)) event.currentTarget.form?.requestSubmit()

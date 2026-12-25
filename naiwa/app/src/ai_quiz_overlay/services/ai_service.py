@@ -35,6 +35,7 @@ from .cloud_workspace import (
 )
 from .deepseek_pricing import estimate_input_cost, load_pricing
 from .m4_attachments import compose_attachment_prompt, parse_selected_attachment, signature
+from .marketplace import MarketplaceError, fetch_github_marketplace, fetch_marketplace_item
 from .plugin_tools import format_citation, inspect_spreadsheet
 from .web_reader import WebFetchError, fetch_public_webpage
 
@@ -257,6 +258,15 @@ class AIService:
             self._handle_cloud_exec(source, reply, frame)
         elif kind == "auth_call" and isinstance(frame.get("payload"), dict):
             self._handle_auth_call(reply, request_id, frame["payload"])
+        elif kind == "marketplace_fetch" and _fields(frame, {"repo"}) and _text(frame["repo"], 256):
+            self._handle_marketplace_fetch(reply, request_id, frame["repo"])
+        elif (kind == "marketplace_fetch_item"
+              and _fields(frame, {"repo", "branch", "itemKind", "sourcePath"})
+              and _text(frame["repo"], 256) and _text(frame["branch"], 80)
+              and _text(frame["itemKind"], 16) and _text(frame["sourcePath"], 240)):
+            self._handle_marketplace_fetch_item(
+                reply, request_id, frame["repo"], frame["branch"], frame["itemKind"], frame["sourcePath"]
+            )
         elif (kind == "cloud_download" and _text(frame.get("endpoint"), 260)
               and _text(frame.get("sessionId"), 128) and _text(frame.get("artifactName"), 256)
               and _text(frame.get("destPath"), 4096)):
@@ -492,6 +502,32 @@ class AIService:
 
     def _cloud_origin_override(self) -> str | None:
         return None
+
+    def _marketplace_origin_override(self) -> str | None:
+        return None
+
+    def _handle_marketplace_fetch(self, reply: Callable, request_id: int, repo: str) -> None:
+        try:
+            data = fetch_github_marketplace(
+                repo, allow_loopback_origin=self._marketplace_origin_override()
+            )
+        except MarketplaceError as exc:
+            reply("rejected", id=request_id, code=exc.code)
+        else:
+            reply("marketplace_fetched", id=request_id, data=data)
+
+    def _handle_marketplace_fetch_item(
+        self, reply: Callable, request_id: int, repo: str, branch: str, item_kind: str, source_path: str
+    ) -> None:
+        try:
+            data = fetch_marketplace_item(
+                repo, branch, item_kind, source_path,
+                allow_loopback_origin=self._marketplace_origin_override(),
+            )
+        except MarketplaceError as exc:
+            reply("rejected", id=request_id, code=exc.code)
+        else:
+            reply("marketplace_item", id=request_id, data=data)
 
     def _cloud_credential(self, endpoint: str) -> CloudCredential:
         root = self.settings.path.parent if self.settings is not None else get_config_path().parent

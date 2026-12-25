@@ -29,6 +29,8 @@ export type McpServerConfig = {
   args: string[]
   working_dir: string | null
   enabled: boolean
+  pending_review?: boolean
+  source?: string | null
   allow_write_tools: boolean
   tools: McpToolInfo[]
   last_status: string | null
@@ -63,6 +65,8 @@ export type ExtensionAction =
   | { kind: 'pick_mcp_working_dir' }
   | { kind: 'add_mcp_server'; name: string; executable: string; args: string[]; working_dir?: string | null; allow_write_tools?: boolean }
   | { kind: 'set_mcp_enabled'; id: string; enabled: boolean }
+  | { kind: 'import_mcp_config'; config_text: string }
+  | { kind: 'approve_pending_mcp'; id: string }
   | { kind: 'remove_mcp_server'; id: string }
   | { kind: 'test_mcp_server'; id: string }
   | { kind: 'clear_audit' }
@@ -94,6 +98,95 @@ function readLocal(): ExtensionsSnapshot {
 
 function writeLocal(snap: ExtensionsSnapshot) {
   try { globalThis.localStorage?.setItem(EXT_STORAGE_KEY, JSON.stringify(snap)) } catch { /* ignore */ }
+}
+
+const BLOCKED_SHELLS = new Set(['cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'bash', 'sh', 'zsh', 'wsl', 'wsl.exe'])
+
+function parseMcpConfigBrowser(raw: string, baseOffset: number): { source: string; servers: McpServerConfig[] } {
+  const trimmed = raw.trim()
+  if (!trimmed) throw 'bad_input'
+  const out: McpServerConfig[] = []
+  const now = Date.now()
+  if (trimmed.startsWith('{')) {
+    const obj = JSON.parse(trimmed) as Record<string, unknown>
+    const map = (obj.mcpServers && typeof obj.mcpServers === 'object' ? obj.mcpServers : obj) as Record<string, unknown>
+    let idx = 0
+    for (const [name, entry] of Object.entries(map)) {
+      if (!entry || typeof entry !== 'object') continue
+      const rec = entry as Record<string, unknown>
+      const cmd = typeof rec.command === 'string' ? rec.command.trim() : ''
+      if (!cmd) continue
+      const base = cmd.split(/[\\/]/).pop()?.toLowerCase() ?? cmd.toLowerCase()
+      if (BLOCKED_SHELLS.has(base)) throw 'bad_input'
+      const args = Array.isArray(rec.args) ? rec.args.map(String) : []
+      out.push({
+        id: `mcp-imp-${now}-${baseOffset + idx++}`,
+        name: name.trim(),
+        executable: cmd,
+        args,
+        working_dir: typeof rec.cwd === 'string' ? rec.cwd : null,
+        enabled: false,
+        pending_review: true,
+        source: 'claude_json',
+        allow_write_tools: false,
+        tools: [],
+        last_status: 'pending_review',
+        last_checked_at: null,
+      })
+    }
+    if (!out.length) throw 'bad_input'
+    return { source: 'claude_json', servers: out }
+  }
+  // Codex config.toml [mcp_servers.<name>]
+  let curName: string | null = null
+  let curCmd = ''
+  let curArgs: string[] = []
+  let curCwd: string | null = null
+  let idx = 0
+  const flush = () => {
+    if (curName && curCmd) {
+      const base = curCmd.split(/[\\/]/).pop()?.toLowerCase() ?? curCmd.toLowerCase()
+      if (BLOCKED_SHELLS.has(base)) throw 'bad_input'
+      out.push({
+        id: `mcp-imp-${now}-${baseOffset + idx++}`,
+        name: curName,
+        executable: curCmd,
+        args: curArgs,
+        working_dir: curCwd,
+        enabled: false,
+        pending_review: true,
+        source: 'codex_toml',
+        allow_write_tools: false,
+        tools: [],
+        last_status: 'pending_review',
+        last_checked_at: null,
+      })
+    }
+    curName = null; curCmd = ''; curArgs = []; curCwd = null
+  }
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.replace(/#.*$/, '').trim()
+    if (!clean) continue
+    const sec = clean.match(/^\[mcp_servers\.("([^"]+)"|([A-Za-z0-9_-]+))\]$/)
+    if (sec) {
+      flush()
+      curName = sec[2] || sec[3]
+      continue
+    }
+    if (clean.startsWith('[')) { flush(); continue }
+    if (!curName) continue
+    const cmdM = clean.match(/^command\s*=\s*["']([^"']+)["']/)
+    if (cmdM) curCmd = cmdM[1]
+    const cwdM = clean.match(/^(?:cwd|working_dir)\s*=\s*["']([^"']+)["']/)
+    if (cwdM) curCwd = cwdM[1]
+    const argsM = clean.match(/^args\s*=\s*(\[.*\])/)
+    if (argsM) {
+      try { curArgs = (JSON.parse(argsM[1].replace(/'/g, '"')) as unknown[]).map(String) } catch { /* ignore */ }
+    }
+  }
+  flush()
+  if (!out.length) throw 'bad_input'
+  return { source: 'codex_toml', servers: out }
 }
 
 export async function manageExtensions(action: ExtensionAction): Promise<ExtensionReply> {
@@ -153,7 +246,31 @@ export async function manageExtensions(action: ExtensionAction): Promise<Extensi
         ...snap,
         mcp: {
           schema_version: 1,
-          servers: snap.mcp.servers.map(s => s.id === action.id ? { ...s, enabled: action.enabled } : s),
+          servers: snap.mcp.servers.map(s => {
+            if (s.id !== action.id) return s
+            if (s.pending_review && action.enabled) return s
+            return { ...s, enabled: action.enabled }
+          }),
+        },
+      }
+      writeLocal(next)
+      return { kind: 'snapshot', snapshot: next }
+    }
+    case 'import_mcp_config': {
+      const parsed = parseMcpConfigBrowser(action.config_text, snap.mcp.servers.length)
+      const next: ExtensionsSnapshot = {
+        ...snap,
+        mcp: { schema_version: 1, servers: [...parsed.servers, ...snap.mcp.servers] },
+      }
+      writeLocal(next)
+      return { kind: 'snapshot', snapshot: next }
+    }
+    case 'approve_pending_mcp': {
+      const next: ExtensionsSnapshot = {
+        ...snap,
+        mcp: {
+          schema_version: 1,
+          servers: snap.mcp.servers.map(s => s.id === action.id ? { ...s, pending_review: false, enabled: true, last_status: 'approved' } : s),
         },
       }
       writeLocal(next)
