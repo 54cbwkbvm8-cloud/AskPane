@@ -37,7 +37,7 @@ function setup(historyEnabled = false) {
   render(<Settings theme="system" setTheme={vi.fn()} reduced={false} setReduced={vi.fn()} dark={false}
     aiStatus={null} onKeySaved={onKeySaved} historyEnabled={historyEnabled} restoreLast={true} onHistory={onHistory}
     onDeleteSavedHistory={onDeleteSavedHistory}
-    emphasis="lighter" setEmphasis={vi.fn()} fontScale={100} setFontScale={vi.fn()}
+    fontScale={100} setFontScale={vi.fn()}
     personal={null} onPersonal={vi.fn()} assistantAvatar={null} onAssistantChange={vi.fn()} userAvatar={null} onAvatarChange={vi.fn()} />)
   return { onHistory, onKeySaved, onDeleteSavedHistory }
 }
@@ -198,16 +198,18 @@ it('normalizes the opacity track and rolls the draft back on save failure', asyn
   vi.mocked(invoke).mockResolvedValueOnce('disabled')
   setup()
   fireEvent.click(screen.getByRole('button', { name: '通用' }))
-  await screen.findByText(/背景 80%/)
+  await screen.findByText(/整体窗口不透明度 80%/)
   const track = screen.getByRole('slider', { name: '窗口不透明度' })
   for (const [value, percent] of [[20, 0], [60, 50], [100, 100]]) {
     fireEvent.change(track, { target: { value: String(value) } })
     expect(track.style.getPropertyValue('--fill')).toBe(percent + '%')
-    expect(screen.getByText(new RegExp('背景 ' + value + '%'))).toBeTruthy()
+    expect(document.body.style.getPropertyValue('--window-opacity')).toBe(String(value / 100))
+    expect(screen.getByText(new RegExp('整体窗口不透明度 ' + value + '%'))).toBeTruthy()
   }
   vi.mocked(saveWindowOpacity).mockRejectedValueOnce('io')
   fireEvent.click(screen.getByRole('button', { name: '应用透明度' }))
-  await screen.findByText(/背景 80%/)
+  await screen.findByText(/整体窗口不透明度 80%/)
+  expect(document.body.style.getPropertyValue('--window-opacity')).toBe('0.8')
   expect((track as HTMLInputElement).value).toBe('80')
   expect(track.style.getPropertyValue('--fill')).toBe('75%')
 })

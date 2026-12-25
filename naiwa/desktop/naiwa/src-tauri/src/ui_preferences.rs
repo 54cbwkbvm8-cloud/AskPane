@@ -42,7 +42,8 @@ pub struct Appearance {
     schema_version: u8,
     theme: Theme,
     reduced: bool,
-    emphasis: Emphasis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emphasis: Option<Emphasis>,
     font_scale: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     language: Option<Language>,
@@ -129,12 +130,15 @@ mod tests {
             schema_version: 1,
             theme: Theme::Dark,
             reduced: true,
-            emphasis: Emphasis::Light,
+            emphasis: None,
             font_scale: 110,
             language: Some(Language::En),
         };
-        std::fs::write(&path, serde_json::to_vec(&updated).unwrap()).unwrap();
+        let encoded = serde_json::to_vec(&updated).unwrap();
+        assert!(!String::from_utf8_lossy(&encoded).contains("emphasis"));
+        std::fs::write(&path, encoded).unwrap();
         let reloaded = load(&path).unwrap().expect("updated file should load");
         assert_eq!(reloaded.language, Some(Language::En));
+        assert!(reloaded.emphasis.is_none());
     }
 }

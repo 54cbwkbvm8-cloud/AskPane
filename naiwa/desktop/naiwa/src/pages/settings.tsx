@@ -18,7 +18,7 @@ import {
   type PetAction, type PetStatus, type ThinkingEffort, type WindowAction,
 } from '../desktop/api'
 import { allProviderTabs, getProviderSpec, providerLabel, providerSupportsThinking } from '../design/providers'
-import type { Emphasis, LanguagePreference, Theme } from '../design/theme'
+import type { LanguagePreference, Theme } from '../design/theme'
 import type { MemoryAction, MemorySnapshot } from '../state/memory'
 import { MemorySettings } from './memory-settings'
 import { ShortcutSettings } from './shortcut-settings'
@@ -40,8 +40,6 @@ type SettingsProps = {
   restoreLast: boolean
   onHistory: (enabled: boolean, restoreLast: boolean) => Promise<boolean>
   onDeleteSavedHistory: () => Promise<boolean>
-  emphasis: Emphasis
-  setEmphasis: (value: Emphasis) => void
   fontScale: number
   setFontScale: (value: number) => void
   personal: Personal | null
@@ -681,7 +679,7 @@ function LoginPreference() {
 
 export function Settings({
   theme, setTheme, language = 'system', setLanguage, reduced, setReduced, dark, aiStatus, onKeySaved,
-  historyEnabled, restoreLast, onHistory, onDeleteSavedHistory, emphasis, setEmphasis, fontScale, setFontScale,
+  historyEnabled, restoreLast, onHistory, onDeleteSavedHistory, fontScale, setFontScale,
   personal, onPersonal, assistantAvatar, onAssistantChange, userAvatar, onAvatarChange, startCategory, initialAiProvider,
   memorySnapshot, onMemoryAction, thinkingEffort, onThinkingEffortSync, onCloudChanged,
 }: SettingsProps) {
@@ -705,11 +703,6 @@ export function Settings({
     { value: 'dark', label: t('settings.appearance.themeDark') },
     { value: 'system', label: t('settings.appearance.themeSystem') },
   ]
-  const emphasisOptions = [
-    { value: 'light', label: t('settings.appearance.emphasisLight') },
-    { value: 'lighter', label: t('settings.appearance.emphasisLighter') },
-    { value: 'faint', label: t('settings.appearance.emphasisFaint') },
-  ]
   const languageOptions = [
     { value: 'system', label: t('settings.general.langSystem') },
     { value: 'zh-CN', label: t('settings.general.langZh') },
@@ -726,6 +719,7 @@ export function Settings({
   const [category, setCategory] = useState(startCategory ?? 'appearance')
   const [options, setOptions] = useState({ topmost: true, passive: false, compact: false, close_to_tray: true, restore_position: true, opacity: 100 })
   const [transparency, setTransparency] = useState(100)
+  const savedOpacity = useRef(100)
   const [working, setWorking] = useState(false)
   const [pet, setPet] = useState<PetStatus | null>(null)
   const petRevision = useRef(0)
@@ -739,9 +733,14 @@ export function Settings({
       if (!active) return
       setOptions(result)
       setTransparency(result.opacity)
+      savedOpacity.current = result.opacity
+      document.body.style.setProperty('--window-opacity', String(result.opacity / 100))
       if (result.configuration_error) setNotice(safeMessage('ui_configuration'))
     }).catch(() => { if (active) setNotice('无法读取原生窗口状态。') })
-    return () => { active = false }
+    return () => {
+      active = false
+      document.body.style.setProperty('--window-opacity', String(savedOpacity.current / 100))
+    }
   }, [category])
 
   useEffect(() => {
@@ -804,9 +803,6 @@ export function Settings({
         <SettingsRow id="reduce-label" title={t('settings.appearance.reduceMotion')} description={t('settings.appearance.reduceMotionDesc')}>
           <Switch aria-labelledby="reduce-label" checked={reduced} onCheckedChange={setReduced} />
         </SettingsRow>
-        <SettingsRow title={t('settings.appearance.emphasis')} description={t('settings.appearance.emphasisDesc')}>
-          <SegmentedControl label={t('settings.appearance.emphasis')} options={emphasisOptions} value={emphasis} onValueChange={value => setEmphasis(value as Emphasis)} />
-        </SettingsRow>
         <SettingsRow title={t('settings.appearance.fontScale')} description={t('settings.appearance.fontScaleDesc')}>
           <SegmentedControl label={t('settings.appearance.fontScale')} options={fontOptions} value={String(fontScale)} onValueChange={value => setFontScale(Number(value))} />
         </SettingsRow>
@@ -826,12 +822,23 @@ export function Settings({
             </SettingsRow>)}
           <SettingsRow title={t('settings.general.opacity')} description={t('settings.general.opacityDesc', { value: transparency })}>
             <Input type="range" aria-label={t('settings.general.opacity')} min={20} max={100} step={1} value={transparency} disabled={!native || working}
-              onChange={event => setTransparency(event.currentTarget.valueAsNumber)} />
+              onChange={event => {
+                const next = event.currentTarget.valueAsNumber
+                setTransparency(next)
+                if (native) document.body.style.setProperty('--window-opacity', String(next / 100))
+              }} />
             <Button disabled={!native || working || options.opacity === transparency} onClick={() => {
               setWorking(true)
               setNotice('')
-              void saveWindowOpacity(transparency).then(() => setOptions(current => ({ ...current, opacity: transparency })))
-                .catch(error => { setTransparency(options.opacity); setNotice(safeMessage(error)) }).finally(() => setWorking(false))
+              void saveWindowOpacity(transparency).then(() => {
+                savedOpacity.current = transparency
+                setOptions(current => ({ ...current, opacity: transparency }))
+                document.body.style.setProperty('--window-opacity', String(transparency / 100))
+              }).catch(error => {
+                setTransparency(options.opacity)
+                document.body.style.setProperty('--window-opacity', String(options.opacity / 100))
+                setNotice(safeMessage(error))
+              }).finally(() => setWorking(false))
             }}>{t('settings.general.applyOpacity')}</Button>
           </SettingsRow>
         </SettingsSection>

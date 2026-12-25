@@ -1,10 +1,11 @@
-import type { ComponentProps, ReactNode, Ref } from 'react'
+import { useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { brandAppIcon } from '../design/brand'
 import { useI18n } from '../design/i18n'
 import { Avatar, Button, IconButton, SearchInput } from './ui/controls'
 import { Dialog, DropdownMenu, Tooltip } from './ui/surfaces'
 import { Icon, type IconName } from './icons'
 import type { Summary } from '../state/history'
+import type { Project } from '../state/workspace'
 import type { WorkspaceModulePage } from '../pages/workspace-modules'
 
 export function NavigationItem({ icon, selected, children, ...props }: ComponentProps<typeof Button> & { icon: IconName; selected?: boolean }) {
@@ -59,16 +60,24 @@ type SidebarProps = {
   page: string
   gallery: boolean
   mode: string
+  userName?: string | null
   query: string
   sessions: Summary[]
   activeId?: number
   userAvatar?: string | null
   waiting: boolean
+  projects?: Project[]
+  sessionProjects?: Record<string, string>
   onQuery: (value: string) => void
   onChat: () => void
   onModule?: (module: WorkspaceModulePage) => void
   onSelect: (id: number) => void
   onNewChat: () => void
+  onNewProjectChat?: (project: Project) => void
+  onEditProject?: (project: Project) => void
+  onArchiveProject?: (project: Project) => void
+  onDeleteProject?: (project: Project) => void
+  onUnbindSession?: (sessionId: number) => void
   onSettings: () => void
   onGallery: () => void
   onRename: (session: Summary) => void
@@ -76,9 +85,54 @@ type SidebarProps = {
   onClear: () => void
 }
 
-export function AppSidebar({ page, gallery, mode, query, sessions, activeId, userAvatar, waiting, onQuery, onChat, onModule, onSelect,
-  onNewChat, onSettings, onGallery, onRename, onRemove, onClear }: SidebarProps) {
+export function AppSidebar({ page, gallery, mode, userName, query, sessions, activeId, userAvatar, waiting,
+  projects = [], sessionProjects = {}, onQuery, onChat, onModule, onSelect,
+  onNewChat, onNewProjectChat, onEditProject, onArchiveProject, onDeleteProject, onUnbindSession,
+  onSettings, onGallery, onRename, onRemove, onClear }: SidebarProps) {
   const { t } = useI18n()
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({})
+
+  const activeProjects = projects.filter(p => p.status === 'active')
+  const activeProjectIds = new Set(activeProjects.map(p => p.id))
+  const groupedByProject = new Map<string, Summary[]>()
+  const looseSessions: Summary[] = []
+  for (const session of sessions) {
+    const pid = sessionProjects[String(session.id)]
+    if (pid && activeProjectIds.has(pid)) {
+      const bucket = groupedByProject.get(pid) ?? []
+      bucket.push(session)
+      groupedByProject.set(pid, bucket)
+    } else {
+      looseSessions.push(session)
+    }
+  }
+  const searching = Boolean(query.trim())
+  const visibleProjects = searching
+    ? activeProjects.filter(p => (groupedByProject.get(p.id)?.length ?? 0) > 0 || p.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : activeProjects
+
+  function isProjectOpen(projectId: string): boolean {
+    if (searching) return true
+    if (expandedProjects[projectId] !== undefined) return expandedProjects[projectId]
+    if (activeId !== undefined && sessionProjects[String(activeId)] === projectId) return true
+    return (groupedByProject.get(projectId)?.length ?? 0) > 0
+  }
+
+  function renderSessionRow(session: Summary, inProject: boolean) {
+    const label = session.title === '新对话' ? t('sidebar.newChat') : session.title
+    const menuItems = [
+      { value: 'rename', label: t('sidebar.renameSession'), run: () => onRename(session) },
+      ...(inProject && onUnbindSession ? [{ value: 'unbind', label: t('sidebar.removeFromProject'), run: () => onUnbindSession(session.id) }] : []),
+      { value: 'delete', label: t('sidebar.deleteSession'), run: () => onRemove(session) },
+    ]
+    return <div className={`conversation-nav${inProject ? ' is-nested' : ''}`} key={session.id}>
+      <NavigationItem icon="chat" aria-label={session.id === activeId ? t('title.currentChat') : label}
+        title={label} selected={session.id === activeId && page === 'chat'} disabled={waiting} onClick={() => onSelect(session.id)}>{label}</NavigationItem>
+      <DropdownMenu trigger={<IconButton className="conversation-menu" aria-label={`${label} menu`} disabled={waiting}><Icon name="more" /></IconButton>}
+        items={menuItems} />
+    </div>
+  }
+
   return <aside id="app-sidebar" className="app-sidebar" aria-label={t('sidebar.nav')}>
     <div className="sidebar-top">
       <Button variant="soft" className="new-chat" onClick={onNewChat} disabled={waiting}><Icon name="plus" />{t('sidebar.newChat')}</Button>
@@ -90,23 +144,62 @@ export function AppSidebar({ page, gallery, mode, query, sessions, activeId, use
       </nav>}
     </div>
     <div className="sidebar-list">
+      {visibleProjects.length > 0 && <div className="sidebar-projects" role="tree" aria-label={t('sidebar.projects')}>
+        <div className="sidebar-list-heading"><h2>{t('sidebar.projects')}</h2></div>
+        {visibleProjects.map(project => {
+          const open = isProjectOpen(project.id)
+          const items = groupedByProject.get(project.id) ?? []
+          const projectMenu = [
+            ...(onEditProject ? [{ value: 'edit', label: t('sidebar.editProject'), run: () => onEditProject(project) }] : []),
+            ...(onModule ? [{ value: 'open-page', label: t('sidebar.openProjects'), run: () => onModule('projects') }] : []),
+            ...(onArchiveProject ? [{ value: 'archive', label: t('projects.archive'), run: () => onArchiveProject(project) }] : []),
+            ...(onDeleteProject ? [{ value: 'delete', label: t('common.delete'), run: () => onDeleteProject(project) }] : []),
+          ]
+          return <div className="project-tree-node" key={project.id} role="treeitem" aria-expanded={open}>
+            <div className="project-folder-row">
+              <button type="button" className="project-folder-toggle" aria-expanded={open} title={project.name}
+                onClick={() => setExpandedProjects(prev => ({ ...prev, [project.id]: !open }))}>
+                <span className={`project-folder-chevron${open ? ' is-open' : ''}`} aria-hidden="true"><Icon name="chevron" /></span>
+                <Icon name="folder" />
+                <span className="project-folder-name">{project.name}</span>
+              </button>
+              <div className="project-folder-actions">
+                {onNewProjectChat && <Tooltip text={t('sidebar.newProjectChat')}>
+                  <IconButton className="project-folder-btn" aria-label={`${t('sidebar.newProjectChat')} ${project.name}`} disabled={waiting}
+                    onClick={() => onNewProjectChat(project)}><Icon name="plus" /></IconButton>
+                </Tooltip>}
+                {projectMenu.length > 0 && <DropdownMenu
+                  trigger={<IconButton className="project-folder-btn" aria-label={`${project.name} menu`} disabled={waiting}><Icon name="more" /></IconButton>}
+                  items={projectMenu} />}
+              </div>
+            </div>
+            {open && <div className="project-session-list" role="group">
+              {items.length > 0 ? items.map(s => renderSessionRow(s, true))
+                : <p className="project-session-empty">{t('sidebar.emptyProject')}</p>}
+            </div>}
+          </div>
+        })}
+      </div>}
       <div className="sidebar-list-heading"><h2>{t('sidebar.conversations')}</h2>{sessions.length > 0 && <Button variant="ghost" onClick={onClear} disabled={waiting}>{t('sidebar.clearHistory')}</Button>}</div>
-      {sessions.length > 0 ? sessions.map(session => {
-        const label = session.title === '新对话' ? t('sidebar.newChat') : session.title
-        return <div className="conversation-nav" key={session.id}>
-          <NavigationItem icon="chat" aria-label={session.id === activeId ? t('title.currentChat') : label}
-            title={label} selected={session.id === activeId && page === 'chat'} disabled={waiting} onClick={() => onSelect(session.id)}>{label}</NavigationItem>
-          <DropdownMenu trigger={<IconButton className="conversation-menu" aria-label={`${label} menu`} disabled={waiting}><Icon name="more" /></IconButton>}
-            items={[{ value: 'rename', label: t('sidebar.renameSession'), run: () => onRename(session) },
-              { value: 'delete', label: t('sidebar.deleteSession'), run: () => onRemove(session) }]} />
-        </div>
-      }) : query.trim() ? <p className="sidebar-empty">{t('sidebar.noMatches')}</p> :
-        <NavigationItem icon="chat" aria-label={t('title.currentChat')} selected={page === 'chat'} onClick={onChat}>{t('title.currentChat')}</NavigationItem>}
+      {looseSessions.length > 0 ? looseSessions.map(s => renderSessionRow(s, false))
+        : searching ? (visibleProjects.length === 0 && <p className="sidebar-empty">{t('sidebar.noMatches')}</p>)
+          : visibleProjects.length === 0 ? <NavigationItem icon="chat" aria-label={t('title.currentChat')} selected={page === 'chat'} onClick={onChat}>{t('title.currentChat')}</NavigationItem> : null}
     </div>
     <div className="sidebar-bottom">
       {gallery && <NavigationItem icon="gallery" selected={page === 'gallery'} onClick={onGallery}>{t('sidebar.gallery')}</NavigationItem>}
-      <NavigationItem icon="settings" selected={page === 'settings'} onClick={onSettings}>{t('sidebar.settings')}</NavigationItem>
-      <div className="profile-row"><Avatar user src={userAvatar ?? undefined} /><div><strong>{t('sidebar.localUser')}</strong><small>{mode}</small></div></div>
+      <div className="profile-row">
+        <Avatar user src={userAvatar ?? undefined} />
+        <div className="profile-meta">
+          <strong title={userName || t('sidebar.localUser')}>{userName || t('sidebar.localUser')}</strong>
+          <small title={mode}>{mode}</small>
+        </div>
+        <Tooltip text={t('sidebar.settings')}>
+          <IconButton className="profile-settings-btn" variant="ghost" aria-label={t('sidebar.settings')}
+            aria-current={page === 'settings' ? 'page' : undefined} onClick={onSettings}>
+            <Icon name="settings" />
+          </IconButton>
+        </Tooltip>
+      </div>
     </div>
   </aside>
 }

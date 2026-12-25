@@ -4,7 +4,7 @@ import { VoiceDialog } from '../components/voice'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
 import { AnimatePresence, motion, MotionConfig, useAnimationControls, useReducedMotion } from 'motion/react'
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AttachmentChip, ChatMessage, Composer, ScreenshotPreview, ScrollToBottom, type ComposerMode } from '../components/chat'
 import { Icon } from '../components/icons'
 import { Button, Input, Textarea } from '../components/ui/controls'
@@ -47,17 +47,13 @@ import {
 import { defaultExtensionsSnapshot, manageExtensions, type ExtensionsSnapshot } from '../state/extensions'
 import { contextFor } from '../state/conversation'
 import {
-  BUILTIN_CITATION,
-  BUILTIN_CODE_REVIEW,
-  BUILTIN_TABLE_CLEAN,
-  BUILTIN_WEB_READER,
-  CODE_REVIEW_CONTEXT,
   defaultPluginSnapshot,
   emptyProjectSnapshot,
   emptyScheduleSnapshot,
   managePlugins,
   manageProjects,
   manageSchedules,
+  MAX_PROJECT_INSTRUCTION_BYTES,
   type CustomPlugin,
   type PluginSnapshot,
   type Project,
@@ -66,6 +62,7 @@ import {
   type RunRecord,
   type ScheduleSnapshot,
 } from '../state/workspace'
+import { buildWelcomeGreeting, pickWelcomePrompts, rememberPromptIds } from '../state/welcome'
 
 const nativeWindow = native ? getCurrentWindow() : null
 const galleryEnabled = import.meta.env.DEV || import.meta.env.VITE_M3_PREVIEW === '1'
@@ -89,7 +86,6 @@ export function App() {
   const [appearance, setAppearance] = useState<Appearance>(() => ({
     schema_version: 1,
     ...initialAppearance(),
-    emphasis: 'lighter',
     font_scale: 100,
   }))
   const appearanceRevision = useRef(0)
@@ -100,12 +96,12 @@ export function App() {
     if (!native) return
     let present = true
     const revision = appearanceRevision.current
-    const cached: Appearance = { schema_version: 1, ...initialAppearance(), emphasis: 'lighter', font_scale: 100 }
+    const cached: Appearance = { schema_version: 1, ...initialAppearance(), font_scale: 100 }
     void appearancePreferences().then(async value => {
       if (!present || revision !== appearanceRevision.current) return
       const saved = value ?? await appearancePreferences(cached)
       if (saved && present && revision === appearanceRevision.current) {
-        setAppearance({ ...saved, language: parseLanguage(saved.language) })
+        setAppearance({ schema_version: 1, theme: saved.theme, reduced: saved.reduced, font_scale: saved.font_scale, language: parseLanguage(saved.language) })
       }
     }).catch(error => { if (present) setAppearanceNotice(safeMessage(error)) })
     return () => { present = false }
@@ -114,11 +110,11 @@ export function App() {
   const applyAppearance = useCallback((patch: Partial<Appearance>) => {
     if (appearancePending.current) return
     appearanceRevision.current++
-    const value: Appearance = { ...appearance, ...patch }
+    const value: Appearance = { schema_version: 1, theme: appearance.theme, reduced: appearance.reduced, font_scale: appearance.font_scale, language: appearance.language, ...patch }
     if (!native) { setAppearance(value); return }
     appearancePending.current = true
     void appearancePreferences(value).then(saved => {
-      if (saved) setAppearance({ ...saved, language: parseLanguage(saved.language) })
+      if (saved) setAppearance({ schema_version: 1, theme: saved.theme, reduced: saved.reduced, font_scale: saved.font_scale, language: parseLanguage(saved.language) })
     }).catch(error => setAppearanceNotice(safeMessage(error))).finally(() => { appearancePending.current = false })
   }, [appearance])
 
@@ -132,8 +128,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   applyAppearance: (patch: Partial<Appearance>) => void
   initialNotice: string
 }) {
-  const { t, isEn } = useI18n()
-  const { theme, reduced: lessMotion, emphasis, font_scale: fontScale, language = 'system' } = appearance
+  const { t, locale, isEn } = useI18n()
+  const { theme, reduced: lessMotion, font_scale: fontScale, language = 'system' } = appearance
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const systemReduce = useReducedMotion()
   const shellMotion = useAnimationControls()
@@ -158,6 +154,8 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const [pluginSnapshot, setPluginSnapshot] = useState<PluginSnapshot>(defaultPluginSnapshot)
   const [scheduleSnapshot, setScheduleSnapshot] = useState<ScheduleSnapshot>(emptyScheduleSnapshot)
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
+  const [sidebarEditProject, setSidebarEditProject] = useState<{ id: string; name: string; summary: string; directory: string | null; instruction: string } | null>(null)
+  const [welcomeNonce, setWelcomeNonce] = useState(0)
   const [projectFilePicker, setProjectFilePicker] = useState<ProjectFileEntry[] | null>(null)
   const [activePluginContext, setActivePluginContext] = useState<ActivePluginContext | null>(null)
   const [chatPluginTool, setChatPluginTool] = useState<{ id: string; custom?: CustomPlugin } | null>(null)
@@ -252,9 +250,9 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
 
   useLayoutEffect(() => {
     setDesignTokens(mode, reduced)
-    document.documentElement.dataset.emphasis = emphasis
+    delete document.documentElement.dataset.emphasis
     document.documentElement.style.setProperty('--ui-scale', String(fontScale / 100))
-  }, [mode, reduced, emphasis, fontScale])
+  }, [mode, reduced, fontScale])
 
   const [personal, setPersonal] = useState<Personal | null>(null)
   useEffect(() => {
@@ -306,7 +304,16 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     }
     sync()
     globalThis.addEventListener('resize', sync)
-    return () => { alive = false; globalThis.removeEventListener('resize', sync) }
+    const opacityListener = listen<number>('naiwa-window-opacity', event => {
+      if (alive && typeof event.payload === 'number' && event.payload >= 20 && event.payload <= 100) {
+        document.body.style.setProperty('--window-opacity', String(event.payload / 100))
+      }
+    })
+    return () => {
+      alive = false
+      globalThis.removeEventListener('resize', sync)
+      void opacityListener.then(unlisten => unlisten(), () => undefined)
+    }
   }, [])
   useEffect(() => {
     if (!nativeWindow) return
@@ -821,6 +828,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
     setActivePluginContext(null)
     if (await chat.newChat()) {
       chat.setQuery('')
+      setWelcomeNonce(n => n + 1)
       prepareChatView()
     }
   }
@@ -935,20 +943,52 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
   const effectiveThinking: ThinkingEffort = thinkingSupported ? (aiStatus?.thinking_effort ?? localThinking) : 'off'
   const dark = mode === 'dark'
   const window = nativeWindow
-  const welcomePrompts = [t('welcome.prompt1'), t('welcome.prompt2'), t('welcome.prompt3')]
+  const welcomeGreeting = buildWelcomeGreeting(locale, null)
+  const welcomePrompts = useMemo(() => pickWelcomePrompts({
+    locale,
+    memoryItems: memorySnapshot.items,
+    projects: projectSnapshot.projects,
+    sessions: chat.sessions,
+    count: 4,
+    nonce: welcomeNonce,
+    remember: false,
+  }), [locale, memorySnapshot.items, projectSnapshot.projects, chat.sessions, welcomeNonce])
+  useEffect(() => {
+    if (page === 'chat' && messages.length === 0 && welcomePrompts.length > 0) {
+      rememberPromptIds(welcomePrompts.map(item => item.id))
+    }
+  }, [page, messages.length, welcomePrompts])
   const isModulePage = page === 'projects' || page === 'plugins' || page === 'schedules' || page === 'extensions'
-  const enabledBuiltins = [
-    pluginSnapshot.builtin_enabled[BUILTIN_WEB_READER] && { id: BUILTIN_WEB_READER, label: isEn ? 'Web Reader' : '网页摘要' },
-    pluginSnapshot.builtin_enabled[BUILTIN_CODE_REVIEW] && { id: BUILTIN_CODE_REVIEW, label: isEn ? 'Code Review' : '代码审阅' },
-    pluginSnapshot.builtin_enabled[BUILTIN_TABLE_CLEAN] && { id: BUILTIN_TABLE_CLEAN, label: isEn ? 'Table Helper' : '表格公式' },
-    pluginSnapshot.builtin_enabled[BUILTIN_CITATION] && { id: BUILTIN_CITATION, label: isEn ? 'Citation' : '引用格式' },
-  ].filter(Boolean) as { id: string; label: string }[]
-  const enabledCustomPlugins = pluginSnapshot.custom.filter(item => item.enabled)
 
   const navigation = <AppSidebar page={page} gallery={galleryEnabled} mode={activeModeLabel} query={chat.query} onQuery={chat.setQuery}
-    activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating} onChat={() => navigate('chat')}
+    activeId={activeId} userAvatar={userAvatar} sessions={chat.sessions} waiting={chat.loading || chat.mutating}
+    projects={projectSnapshot.projects} sessionProjects={projectSnapshot.session_projects}
+    onChat={() => navigate('chat')}
     onModule={module => navigate(module)}
-    onSelect={id => { void selectChat(id) }} onNewChat={() => { void newChat() }} onSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('appearance'); navigate('settings') }} onGallery={() => navigate('gallery')}
+    onSelect={id => { void selectChat(id) }}
+    onNewChat={() => { void newChat() }}
+    onNewProjectChat={project => { void enterProjectChat(project, true) }}
+    onEditProject={project => setSidebarEditProject({
+      id: project.id, name: project.name, summary: project.summary,
+      directory: project.directory, instruction: project.instruction,
+    })}
+    onArchiveProject={project => {
+      void manageProjects({ kind: 'set_status', id: project.id, status: 'archived' }).then(reply => {
+        if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+      }).catch(error => setNotice(safeMessage(error)))
+    }}
+    onDeleteProject={project => {
+      void manageProjects({ kind: 'delete', id: project.id }).then(reply => {
+        if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+      }).catch(error => setNotice(safeMessage(error)))
+    }}
+    onUnbindSession={sessionId => {
+      void manageProjects({ kind: 'bind_session', session_id: sessionId, project_id: null }).then(reply => {
+        if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+      }).catch(error => setNotice(safeMessage(error)))
+    }}
+    onSettings={() => { setSettingsAiProvider(undefined); setSettingsStart('appearance'); navigate('settings') }}
+    onGallery={() => navigate('gallery')}
     onRename={item => { setActionText(null); setChatAction({ kind: 'rename', id: item.id, title: item.title }) }}
     onRemove={item => setChatAction({ kind: 'delete', id: item.id, title: item.title })}
     onClear={() => setChatAction({ kind: 'clear_history' })} />
@@ -1025,8 +1065,12 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                               <small>{t('welcome.localNote')}</small>
                             </div>
                           </EmptyState>
-                          : <EmptyState title={t('welcome.title')}><p className="welcome-tagline">{t('welcome.tagline')}</p><div className="welcome-prompts">
-                          {welcomePrompts.map(prompt => <Button key={prompt} onClick={() => { setDraft(prompt); editor.current?.focus() }}>{prompt}<Icon name="chevron" /></Button>)}
+                          : <EmptyState title={welcomeGreeting.heading}><p className="welcome-tagline">{welcomeGreeting.subline}</p><div className="welcome-prompts">
+                          {welcomePrompts.map(prompt => <Button key={prompt.id} onClick={() => { rememberPromptIds([prompt.id]); setDraft(prompt.text); editor.current?.focus() }}>{prompt.text}<Icon name="chevron" /></Button>)}
+                        </div><div className="welcome-refresh-row">
+                          <Button type="button" variant="ghost" className="welcome-refresh-btn" onClick={() => setWelcomeNonce(n => n + 1)}>
+                            <Icon name="retry" />{t('welcome.refreshPrompts')}
+                          </Button>
                         </div></EmptyState>}
                     </div>
                   </div>
@@ -1047,25 +1091,6 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                     <Icon name="plugins" />
                     <span>{t('plugins.activeContext', { name: activePluginContext.name })}</span>
                     <Button type="button" variant="ghost" className="chat-banner-btn" aria-label={t('common.close')} onClick={() => setActivePluginContext(null)}><Icon name="close" /></Button>
-                  </div></div>}
-                  {(enabledBuiltins.length > 0 || enabledCustomPlugins.length > 0) && <div className="column"><div className="plugin-chip-bar">
-                    {enabledBuiltins.map(item => <Button key={item.id} type="button" variant="ghost" className="chat-banner-btn" disabled={busy}
-                      onClick={() => {
-                        if (item.id === BUILTIN_CODE_REVIEW) {
-                          activatePluginContext({
-                            id: BUILTIN_CODE_REVIEW,
-                            name: item.label,
-                            context: CODE_REVIEW_CONTEXT,
-                            draftPrefix: isEn ? 'Review this code:\n' : '请审阅以下代码：\n',
-                          })
-                        } else {
-                          setChatPluginTool({ id: item.id })
-                        }
-                      }}><Icon name="plugins" />{item.label}</Button>)}
-                    {enabledCustomPlugins.map(item => <Button key={item.id} type="button" variant="ghost" className="chat-banner-btn" disabled={busy}
-                      onClick={() => activatePluginContext({ id: item.id, name: item.name, context: item.system_instruction, draftPrefix: item.prompt_template || undefined })}>
-                      <Icon name="plugins" />{item.name}
-                    </Button>)}
                   </div></div>}
                   {providerPrompt && <div className="column"><div className="chat-banner" role="status">
                     <Icon name="model" />
@@ -1160,7 +1185,7 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
                 theme={theme} setTheme={choice => applyAppearance({ theme: choice })}
                 language={language} setLanguage={choice => applyAppearance({ language: choice as LanguagePreference })}
                 reduced={lessMotion} setReduced={choice => applyAppearance({ reduced: choice })} dark={dark} aiStatus={aiStatus}
-                emphasis={emphasis} setEmphasis={choice => applyAppearance({ emphasis: choice })} fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
+                fontScale={fontScale} setFontScale={choice => applyAppearance({ font_scale: choice })}
                 userAvatar={userAvatar} onAvatarChange={setUserAvatar} assistantAvatar={assistantAvatar} onAssistantChange={setAssistantAvatar} historyEnabled={chat.historyEnabled} restoreLast={chat.restoreLast}
                 memorySnapshot={memorySnapshot} onMemoryAction={handleMemoryAction}
                 onCloudChanged={setCloudSnapshot}
@@ -1184,6 +1209,49 @@ function AppShell({ appearance, applyAppearance, initialNotice }: {
           </AnimatePresence>
         </main>
       </div>
+      {sidebarEditProject && <Dialog open title={t('projects.editTitle')} description={t('projects.modalDesc')}
+        onOpenChange={open => { if (!open) setSidebarEditProject(null) }}
+        actions={<><Button onClick={() => setSidebarEditProject(null)}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!sidebarEditProject.name.trim() || new TextEncoder().encode(sidebarEditProject.instruction).length > MAX_PROJECT_INSTRUCTION_BYTES}
+            onClick={() => {
+              const target = sidebarEditProject
+              void manageProjects({
+                kind: 'update',
+                id: target.id,
+                name: target.name.trim(),
+                summary: target.summary.trim(),
+                directory: target.directory,
+                instruction: target.instruction.trim(),
+              }).then(reply => {
+                if (reply.kind === 'snapshot') setProjectSnapshot(reply.snapshot)
+                setSidebarEditProject(null)
+              }).catch(error => setNotice(safeMessage(error)))
+            }}>{t('common.save')}</Button></>}>
+        <div className="memory-editor-form">
+          <label className="memory-field"><span>{t('projects.nameLabel')}</span>
+            <Input value={sidebarEditProject.name} maxLength={80} onChange={event => setSidebarEditProject(prev => prev && { ...prev, name: event.target.value })} />
+          </label>
+          <label className="memory-field"><span>{t('projects.summaryLabel')}</span>
+            <Input value={sidebarEditProject.summary} maxLength={240} onChange={event => setSidebarEditProject(prev => prev && { ...prev, summary: event.target.value })} />
+          </label>
+          <div className="memory-field">
+            <span>{t('projects.dirLabel')}</span>
+            <div className="module-row-inline">
+              <Button type="button" disabled={!native} onClick={() => {
+                void manageProjects({ kind: 'pick_directory' }).then(reply => {
+                  if (reply.kind === 'picked' && reply.directory) setSidebarEditProject(prev => prev && { ...prev, directory: reply.directory })
+                }).catch(error => setNotice(safeMessage(error)))
+              }}><Icon name="folder" />{t('projects.dirPick')}</Button>
+              {sidebarEditProject.directory && <Button type="button" variant="ghost" onClick={() => setSidebarEditProject(prev => prev && { ...prev, directory: null })}>{t('projects.dirClear')}</Button>}
+            </div>
+            <small className="muted">{sidebarEditProject.directory ?? t('projects.dirUnbound')}</small>
+          </div>
+          <label className="memory-field">
+            <span>{`${t('projects.promptLabel')} (${new TextEncoder().encode(sidebarEditProject.instruction).length} / ${MAX_PROJECT_INSTRUCTION_BYTES} B)`}</span>
+            <Textarea rows={4} maxLength={1500} value={sidebarEditProject.instruction} onChange={event => setSidebarEditProject(prev => prev && { ...prev, instruction: event.target.value })} />
+          </label>
+        </div>
+      </Dialog>}
       {projectFilePicker && activeProject && <Dialog open title={t('projects.pickFile')} description={activeProject.directory ?? ''}
         onOpenChange={open => { if (!open) setProjectFilePicker(null) }}
         actions={<Button onClick={() => setProjectFilePicker(null)}>{t('common.close')}</Button>}>

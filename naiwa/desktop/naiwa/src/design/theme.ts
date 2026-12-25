@@ -1,13 +1,11 @@
 import tokens from '../../../../app/src/ai_quiz_overlay/ui/design/tokens.json'
 
 export type Theme = 'light' | 'dark' | 'system'
-export type Emphasis = 'light' | 'lighter' | 'faint'
 export type LanguagePreference = 'system' | 'zh-CN' | 'en'
 export type Appearance = {
   schema_version: 1
   theme: Theme
   reduced: boolean
-  emphasis: Emphasis
   font_scale: number
   language?: LanguagePreference
 }

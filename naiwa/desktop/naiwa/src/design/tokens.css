@@ -16,8 +16,10 @@
   --app-primary-hover: #4b4a46;
   --app-on-primary: #fff;
   --app-focus: #686761;
+  --app-ok: #2e7d52;
   --app-danger: #9e322b;
   --app-danger-bg: #fcf2ef;
+  --app-soft-control: var(--app-well);
   --app-shadow: 0 5px 18px #25231e16;
   --app-code-keyword: #763e61;
   --app-code-string: #41614d;
@@ -66,6 +68,7 @@
   --app-primary-hover: #dad8d1;
   --app-on-primary: #252422;
   --app-focus: #a8a69e;
+  --app-ok: #6cc992;
   --app-danger: #f2a8a1;
   --app-danger-bg: #362725;
   --app-shadow: 0 8px 22px #0005;
@@ -75,7 +78,3 @@
   --app-code-comment: #b1afa7;
 }
 :root[data-reduce-motion=yes] { --ui-transition: 0ms; --ui-fade: 0ms; --ui-layout: 0ms; }
-
-:root[data-emphasis=light] { --app-soft-control: color-mix(in srgb, var(--app-panel), var(--app-text) 5%); }
-:root[data-emphasis=lighter] { --app-soft-control: var(--app-well); }
-:root[data-emphasis=faint] { --app-soft-control: color-mix(in srgb, var(--app-panel), var(--app-text) 2%); }

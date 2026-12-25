@@ -10,6 +10,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { Icon } from './icons'
 import { Button } from './ui/controls'
+import { useI18n } from '../design/i18n'
 
 const highlighter = createLowlight({ javascript, typescript, python, rust })
 highlighter.registerAlias({ javascript: ['js'], typescript: ['ts'], python: ['py'], rust: ['rs'] })
@@ -17,18 +18,24 @@ const elements = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'st
 const plugins = [remarkGfm, remarkMath]
 
 export function CopyAction({ text, label }: { text: string; label: string }) {
-  const [feedback, setFeedback] = useState('')
+  const { t } = useI18n()
+  const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle')
+  const copiedLabel = t('chat.copied')
+  const copyLabel = t('chat.copy')
+  const errorLabel = t('chat.copyError')
   return <span className="copy-action">
     <Button variant="ghost" aria-label={label} onClick={() => {
-      setFeedback('')
+      setStatus('idle')
       void (async () => {
         try {
           await navigator.clipboard.writeText(text)
-          setFeedback('已复制')
-        } catch { setFeedback('无法复制，请选中文字后复制') }
+          setStatus('copied')
+        } catch { setStatus('error') }
       })()
-    }}><Icon name={feedback === '已复制' ? 'check' : 'copy'} />{feedback === '已复制' ? feedback : '复制'}</Button>
-    <span role="status" className={feedback.startsWith('无法') ? 'copy-error' : 'sr-only'}>{feedback}</span>
+    }}><Icon name={status === 'copied' ? 'check' : 'copy'} />{status === 'copied' ? copiedLabel : copyLabel}</Button>
+    <span role="status" className={status === 'error' ? 'copy-error' : 'sr-only'}>
+      {status === 'copied' ? copiedLabel : status === 'error' ? errorLabel : ''}
+    </span>
   </span>
 }
 
