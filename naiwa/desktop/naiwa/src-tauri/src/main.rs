@@ -35,10 +35,10 @@ mod pet_payload;
 mod plugins;
 mod projects;
 mod schedules;
-mod skills;
 #[cfg(windows)]
 mod screen_win32;
 mod sidecar;
+mod skills;
 #[cfg(windows)]
 mod startup;
 mod ui_preferences;
@@ -138,6 +138,7 @@ async fn ai_settings(
     service.settings(action).await
 }
 
+#[allow(clippy::match_like_matches_macro)]
 fn trusted_navigation(url: &tauri::Url) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
         return false;

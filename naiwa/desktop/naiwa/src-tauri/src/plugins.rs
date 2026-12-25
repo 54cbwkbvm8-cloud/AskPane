@@ -254,6 +254,7 @@ fn clean_alias(raw: &str, fallback_name: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_custom_plugin(
     name_raw: &str,
     alias_raw: &str,

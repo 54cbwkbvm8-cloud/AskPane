@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -59,7 +60,7 @@ class AuthServerAndClientTests(unittest.TestCase):
                 self.assertFalse(reg["user"]["onboarding_completed"])
 
                 # Password & recovery phrase MUST NOT be plaintext in SQLite
-                with sqlite3.connect(str(db_path)) as conn:
+                with closing(sqlite3.connect(str(db_path))) as conn:
                     row = conn.execute("SELECT password_hash, recovery_hash FROM users WHERE account='alice@example.org'").fetchone()
                     self.assertNotIn("Password123!", row[0])
                     self.assertNotIn("golden-frog-2026", row[1])

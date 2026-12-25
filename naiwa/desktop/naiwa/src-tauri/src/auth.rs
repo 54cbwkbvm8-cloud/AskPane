@@ -8,7 +8,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const FILE_NAME: &str = "auth-profile-v1.json";
@@ -19,7 +19,7 @@ struct LocalAuthProcess {
     child: tokio::process::Child,
     port: u16,
     #[cfg(windows)]
-    _job: crate::child_job::Job,
+    _job: std::os::windows::io::OwnedHandle,
 }
 
 #[derive(Default)]
@@ -283,7 +283,10 @@ fn write_profile(path: &Path, profile: &AuthProfile) -> Result<(), Error> {
 
 pub fn validate_server_url(raw: &str) -> Result<(String, Option<u16>), Error> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.len() > 260 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if trimmed.is_empty()
+        || trimmed.len() > 260
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(Error::BadInput);
     }
     let parsed = tauri::Url::parse(trimmed).map_err(|_| Error::BadInput)?;
@@ -314,7 +317,17 @@ pub fn validate_server_url(raw: &str) -> Result<(String, Option<u16>), Error> {
     let tld = host.rsplit('.').next().unwrap_or("");
     if matches!(
         tld,
-        "localhost" | "local" | "internal" | "lan" | "corp" | "arpa" | "home" | "onion" | "test" | "invalid" | "example"
+        "localhost"
+            | "local"
+            | "internal"
+            | "lan"
+            | "corp"
+            | "arpa"
+            | "home"
+            | "onion"
+            | "test"
+            | "invalid"
+            | "example"
     ) {
         return Err(Error::BadInput);
     }
@@ -419,10 +432,7 @@ pub async fn auth_manage(
             if profile.logged_in && profile.mode == Some(AuthMode::Account) {
                 if let Ok((origin, Some(port))) = validate_server_url(&profile.server_url) {
                     let _ = store.ensure_local_server(&app, port).await;
-                    if let Ok(data) = ai
-                        .auth_call(json!({ "op": "me", "origin": origin }))
-                        .await
-                    {
+                    if let Ok(data) = ai.auth_call(json!({ "op": "me", "origin": origin })).await {
                         if let Some(user) = data.get("user") {
                             apply_remote_user(&mut profile, user);
                             let _guard = store.file_lock.lock().map_err(|_| "io".to_owned())?;

@@ -1,6 +1,6 @@
 # 构建与打包
 
-> **提示**：本文档为历史 `v1.0.0`（Python / PySide6 版「奶蛙的荣光」）构建记录。当前现代桌面版 **AskPane `1.2.0-rc.1`**（Tauri 2 + Rust + React + Python 侧车 + `.NET 10` 静音桌宠）的构建与源码结构请参阅 [naiwa/README.md](../naiwa/README.md) 与 [仓库首页](../README.md)。
+> **提示**：本文档为历史 `v1.0.0`（Python / PySide6 版「奶蛙的荣光」）构建记录。当前现代桌面版 **AskPane `1.2.0-rc.2`**（Tauri 2 + Rust + React + Python 侧车 + `.NET 10` 静音桌宠）的构建与源码结构请参阅 [naiwa/README.md](../naiwa/README.md) 与 [仓库首页](../README.md)。
 
 ## 系统要求
 

@@ -82,7 +82,7 @@ internal static class Guard {
                 string path=Safe(root,item.Key);
                 Require(File.Exists(path));
                 if(item.Key=="AskPane.exe")
-                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion=="1.2.0-rc.1");
+                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion=="1.2.0-rc.2");
                 else Require(Hash(path)==item.Value);
             }
             if (!Directory.Exists(backup)) return;
@@ -123,7 +123,7 @@ internal static class Guard {
             string probe=Safe(backup,"AskPane.exe");
             if (!File.Exists(probe)) probe=Safe(root,"AskPane.exe");
             string current=File.Exists(probe) ? Hash(probe) : null;
-            foreach (var name in new[]{"known","known_rc2","known_rc3","known_rc4"}) {
+            foreach (var name in new[]{"known","known_rc2","known_rc3","known_rc4","known_rc120_1"}) {
                 if (Assembly.GetExecutingAssembly().GetManifestResourceStream(name)==null) continue;
                 var candidate=new Dictionary<string,string[]>();
                 Load(name,(n,h)=>candidate.Add(n,h.Split(',')));
@@ -139,7 +139,7 @@ internal static class Guard {
             Require(args.Length==2);
             root=Path.GetFullPath(args[1]).TrimEnd('\\');
             Require(root.Length>3 && !root.StartsWith("\\") && Directory.Exists(root));
-            backup=Safe(root,".naiwa-upgrade-1.2.0");
+            backup=Safe(root,".naiwa-upgrade-1.2.0-rc2");
             LoadKnown();
             Load("release",(n,h)=>release.Add(n,h));
             if(args[0]=="prepare") Prepare();

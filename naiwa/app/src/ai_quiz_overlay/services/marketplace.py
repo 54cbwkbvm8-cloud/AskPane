@@ -70,7 +70,7 @@ def _clean_branch(branch: object) -> str:
 def _clean_rel_path(path: object) -> str:
     if not isinstance(path, str):
         raise MarketplaceError("bad_input", "invalid path")
-    clean = path.strip().replace("\\", "/").lstrip("./").rstrip("/")
+    clean = re.sub(r"^(?:\./)+", "", path.strip().replace("\\", "/")).rstrip("/")
     if not clean or ".." in clean.split("/") or clean.startswith("/") or not _SAFE_REL_RE.fullmatch(clean):
         raise MarketplaceError("bad_input", "unsafe relative path")
     return clean
@@ -539,7 +539,8 @@ def fetch_marketplace_item(
     if isinstance(manifest.get("skills"), list):
         for sp in manifest["skills"][:8]:
             if isinstance(sp, str) and sp.strip():
-                joined = f"{base_dir}/{sp.lstrip('./')}" if base_dir else sp.lstrip("./")
+                rel_sp = re.sub(r"^(?:\./)+", "", sp.strip().replace("\\", "/"))
+                joined = f"{base_dir}/{rel_sp}" if base_dir else rel_sp
                 skill_paths.append(joined if joined.endswith("SKILL.md") else f"{joined.rstrip('/')}/SKILL.md")
     if base_dir:
         skill_paths.append(f"{base_dir}/SKILL.md")

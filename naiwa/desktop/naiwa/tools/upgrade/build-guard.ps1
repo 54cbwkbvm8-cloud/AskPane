@@ -11,5 +11,5 @@ $dir = Split-Path -Parent $Output
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $plan = Join-Path $dir "release.tsv"
 [IO.File]::WriteAllLines($plan,[string[]]$tsv,[Text.UTF8Encoding]::new($false))
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:winexe /platform:x64 "/out:$Output" "/resource:$PSScriptRoot\rc1-installed.tsv,known" "/resource:$PSScriptRoot\rc2-installed.tsv,known_rc2" "/resource:$PSScriptRoot\rc3-installed.tsv,known_rc3" "/resource:$PSScriptRoot\rc4-installed.tsv,known_rc4" "/resource:$plan,release" "$PSScriptRoot\Guard.cs"
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:winexe /platform:x64 "/out:$Output" "/resource:$PSScriptRoot\rc1-installed.tsv,known" "/resource:$PSScriptRoot\rc2-installed.tsv,known_rc2" "/resource:$PSScriptRoot\rc3-installed.tsv,known_rc3" "/resource:$PSScriptRoot\rc4-installed.tsv,known_rc4" "/resource:$PSScriptRoot\rc120-1-installed.tsv,known_rc120_1" "/resource:$plan,release" "$PSScriptRoot\Guard.cs"
 if ($LASTEXITCODE) { throw 'Cannot compile installer guard' }

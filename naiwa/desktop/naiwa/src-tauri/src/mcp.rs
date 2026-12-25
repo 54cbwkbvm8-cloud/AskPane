@@ -437,8 +437,8 @@ pub fn parse_mcp_config_text(raw: &str) -> Result<(Vec<ImportedMcpSpec>, &'stati
             )?;
             let header = line[1..line.len() - 1].trim();
             if let Some(rest) = header.strip_prefix("mcp_servers.") {
-                let server_name = unquote_toml_string(rest)
-                    .unwrap_or_else(|| rest.trim().to_owned());
+                let server_name =
+                    unquote_toml_string(rest).unwrap_or_else(|| rest.trim().to_owned());
                 if !server_name.is_empty()
                     && !server_name.contains('.')
                     && server_name.chars().count() <= 64
@@ -1315,7 +1315,11 @@ args = ["--ro"]
         assert_eq!(specs[0].args, vec!["--stdio", "--index=local"]);
         assert_eq!(specs[1].name, "git-helper");
 
-        let evil_shell = r#"{"mcpServers":{"bad":{"command":"powershell.exe","args":["-c","calc"]}}}"#;
-        assert_eq!(parse_mcp_config_text(evil_shell).err(), Some(Error::BadInput));
+        let evil_shell =
+            r#"{"mcpServers":{"bad":{"command":"powershell.exe","args":["-c","calc"]}}}"#;
+        assert_eq!(
+            parse_mcp_config_text(evil_shell).err(),
+            Some(Error::BadInput)
+        );
     }
 }

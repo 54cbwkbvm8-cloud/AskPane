@@ -1543,14 +1543,32 @@ mod tests {
         use ToolActionKind::*;
 
         // ReadOnly: only read-only allowed, everything else denied
-        assert_eq!(evaluate_permission(ReadOnly, ToolActionKind::ReadOnly), AllowAuto);
-        assert_eq!(evaluate_permission(ReadOnly, FileWrite), DenyReadOnly);
-        assert_eq!(evaluate_permission(ReadOnly, FileDelete), DenyReadOnly);
-        assert_eq!(evaluate_permission(ReadOnly, Command), DenyReadOnly);
-        assert_eq!(evaluate_permission(ReadOnly, McpWrite), DenyReadOnly);
+        assert_eq!(
+            evaluate_permission(AgentPermission::ReadOnly, ToolActionKind::ReadOnly),
+            AllowAuto
+        );
+        assert_eq!(
+            evaluate_permission(AgentPermission::ReadOnly, FileWrite),
+            DenyReadOnly
+        );
+        assert_eq!(
+            evaluate_permission(AgentPermission::ReadOnly, FileDelete),
+            DenyReadOnly
+        );
+        assert_eq!(
+            evaluate_permission(AgentPermission::ReadOnly, Command),
+            DenyReadOnly
+        );
+        assert_eq!(
+            evaluate_permission(AgentPermission::ReadOnly, McpWrite),
+            DenyReadOnly
+        );
 
         // Ask (default): every mutation/command requires explicit approval
-        assert_eq!(evaluate_permission(Ask, ToolActionKind::ReadOnly), AllowAuto);
+        assert_eq!(
+            evaluate_permission(Ask, ToolActionKind::ReadOnly),
+            AllowAuto
+        );
         assert_eq!(evaluate_permission(Ask, FileWrite), RequireApproval);
         assert_eq!(evaluate_permission(Ask, FileDelete), RequireApproval);
         assert_eq!(evaluate_permission(Ask, Command), RequireApproval);

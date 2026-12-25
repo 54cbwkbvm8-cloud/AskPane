@@ -29,7 +29,7 @@ Function NaiwaRollback
   StrCpy $0 1
   ExecWait '"$PLUGINSDIR\NaiwaGuard.exe" restore "$INSTDIR"' $0
   StrCmp $0 0 +3
-  MessageBox MB_ICONSTOP|MB_OK "旧版未能完全恢复。请保留安装目录和其中的 .naiwa-upgrade-1.2.0 备份，并联系支持人员。" /SD IDOK
+  MessageBox MB_ICONSTOP|MB_OK "旧版未能完全恢复。请保留安装目录和其中的 .naiwa-upgrade-1.2.0-rc2 备份，并联系支持人员。" /SD IDOK
   Goto doneRestore
   StrCmp $NaiwaPrevious "" doneRestore
   WriteRegStr HKCU "$NaiwaKey" "DisplayVersion" "$NaiwaPrevious"

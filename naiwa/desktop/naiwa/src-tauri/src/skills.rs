@@ -295,11 +295,7 @@ pub fn parse_skill_md(raw: &str, fallback_name: &str) -> Result<ParsedSkill, Err
                             }
                             continue;
                         }
-                        let clean_val = val
-                            .trim_matches('"')
-                            .trim_matches('\'')
-                            .trim()
-                            .to_owned();
+                        let clean_val = val.trim_matches('"').trim_matches('\'').trim().to_owned();
                         if key == "name" && !clean_val.is_empty() {
                             name = clean_val;
                         } else if key == "description" && !clean_val.is_empty() {
@@ -319,7 +315,14 @@ pub fn parse_skill_md(raw: &str, fallback_name: &str) -> Result<ParsedSkill, Err
         description = body
             .lines()
             .find(|l| !l.trim().is_empty())
-            .map(|l| l.trim().trim_start_matches('#').trim().chars().take(180).collect())
+            .map(|l| {
+                l.trim()
+                    .trim_start_matches('#')
+                    .trim()
+                    .chars()
+                    .take(180)
+                    .collect()
+            })
             .filter(|s: &String| !s.is_empty())
             .unwrap_or_else(|| format!("Skill {name}"));
     }
@@ -363,7 +366,13 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> 
     Ok(())
 }
 
-fn write_skill_file(base_dir: &Path, slug: &str, name: &str, description: &str, body: &str) -> Result<String, Error> {
+fn write_skill_file(
+    base_dir: &Path,
+    slug: &str,
+    name: &str,
+    description: &str,
+    body: &str,
+) -> Result<String, Error> {
     let clean_slug = slugify(slug);
     let skill_dir = base_dir.join(SKILLS_DIR).join(&clean_slug);
     std::fs::create_dir_all(&skill_dir)?;
@@ -515,9 +524,7 @@ fn scan_declarative_folder(root: &Path, depth: usize, out: &mut ScannedBundle) {
                                 .or_else(|| obj.get("instructions"))
                                 .and_then(Value::as_str)
                                 .map(ToOwned::to_owned)
-                                .unwrap_or_else(|| {
-                                    format!("已导入插件「{name}」：{desc}。")
-                                });
+                                .unwrap_or_else(|| format!("已导入插件「{name}」：{desc}。"));
                             let prompt_tpl = obj
                                 .get("prompt_template")
                                 .and_then(Value::as_str)
@@ -539,7 +546,9 @@ fn scan_declarative_folder(root: &Path, depth: usize, out: &mut ScannedBundle) {
                     }
                 }
             }
-        } else if fname.eq_ignore_ascii_case(".mcp.json") || fname.eq_ignore_ascii_case("config.toml") {
+        } else if fname.eq_ignore_ascii_case(".mcp.json")
+            || fname.eq_ignore_ascii_case("config.toml")
+        {
             if let Some(text) = read_bounded_utf8(&path) {
                 if let Ok((specs, _)) = mcp::parse_mcp_config_text(&text) {
                     out.mcp_servers.extend(specs);
@@ -809,7 +818,8 @@ pub async fn skills_manage(
                                     .get("category")
                                     .and_then(Value::as_str)
                                     .unwrap_or("Imported");
-                                let alias = obj.get("alias").and_then(Value::as_str).unwrap_or(name);
+                                let alias =
+                                    obj.get("alias").and_then(Value::as_str).unwrap_or(name);
                                 let sys_instr = obj
                                     .get("system_instruction")
                                     .or_else(|| obj.get("instructions"))

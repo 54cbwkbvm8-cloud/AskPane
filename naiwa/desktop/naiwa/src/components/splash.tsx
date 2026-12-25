@@ -36,8 +36,9 @@ export function SplashScreen({
   const strokes = [
     // Cursive "A" (rising stem, apex loop, descending sweep + graceful crossbar into "s")
     { d: 'M 32 82 C 42 54, 54 22, 66 18 C 72 16, 75 26, 78 44 C 81 62, 85 78, 92 80 M 44 58 C 58 55, 76 52, 96 52', delay: '0.28s', dur: '0.42s' },
-    // Cursive "s" + "k" continuous flourish
-    { d: 'M 102 68 C 106 54, 121 48, 126 54 C 130 59, 114 66, 116 74 C 118 82, 134 80, 144 68 C 154 54, 166 24, 162 18 C 158 14, 152 38, 149 80 M 151 64 C 158 56, 168 48, 174 52 C 178 56, 162 66, 160 66 C 168 68, 174 79, 184 78', delay: '0.62s', dur: '0.46s' },
+    // Crisp calligraphic "s" + flowing "k"
+    { d: 'M 129 53 C 122 46, 108 49, 109 57 C 110 65, 132 65, 131 74 C 130 82, 113 83, 106 76', delay: '0.58s', dur: '0.26s' },
+    { d: 'M 150 20 C 149 44, 148 64, 148 80 M 149 62 C 157 54, 168 47, 174 51 C 178 55, 162 65, 156 66 C 165 69, 173 79, 184 78', delay: '0.78s', dur: '0.32s' },
     // Capital cursive "P" (sweeping tall stem + airy upper bowl)
     { d: 'M 206 82 C 210 56, 214 32, 220 20 C 234 16, 256 20, 256 36 C 256 50, 236 56, 214 54', delay: '0.96s', dur: '0.32s' },
     // Flowing cursive "ane" connected ligature
